@@ -1,0 +1,575 @@
+/* Agenda — web app installabile collegata a Google Calendar.
+ * Nessuna dipendenza, nessun server: gira tutta nel browser.
+ * Due "sorgenti dati": Demo (dati finti salvati nel dispositivo) e Google Calendar (API ufficiali).
+ */
+'use strict';
+
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+
+// Colori calendari: solo blu e toni affini, niente rosso.
+const PALETTE = ['#2F5D8A', '#14253D', '#2A7F8F', '#6B8FB3', '#B98A3E', '#4A5D73', '#3F73A8', '#5E7F6E'];
+const SCOPES = 'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly';
+const API = 'https://www.googleapis.com/calendar/v3';
+const LS = {
+  clientId: 'agenda.clientId', mode: 'agenda.mode', view: 'agenda.view',
+  hidden: 'agenda.hiddenCals', demo: 'agenda.demoEvents', token: 'agenda.token', resume: 'agenda.resume',
+};
+
+/* ---------------- Date ---------------- */
+const pad = n => String(n).padStart(2, '0');
+const startOfDay = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+const startOfWeek = d => { const x = startOfDay(d); return addDays(x, -((x.getDay() + 6) % 7)); }; // lunedì
+const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const hm = d => `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+const parseYmd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const at = (dateStr, timeStr) => { const d = parseYmd(dateStr); const [h, m] = (timeStr || '00:00').split(':').map(Number); d.setHours(h, m, 0, 0); return d; };
+const fmt = (d, o) => d.toLocaleDateString('it-IT', o);
+const isWeekend = d => d.getDay() === 0 || d.getDay() === 6;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/* ---------------- Sorgente DEMO ---------------- */
+const Demo = {
+  name: 'demo',
+  async listCalendars() {
+    return [
+      { id: 'personale', summary: 'Personale', primary: true, writable: true },
+      { id: 'lavoro', summary: 'Lavoro', writable: true },
+      { id: 'viaggi', summary: 'Camper & viaggi', writable: true },
+    ];
+  },
+  _load() {
+    const raw = localStorage.getItem(LS.demo);
+    const list = raw ? JSON.parse(raw) : demoSeed();
+    if (!raw) localStorage.setItem(LS.demo, JSON.stringify(list));
+    return list.map(e => ({ ...e, start: new Date(e.start), end: new Date(e.end) }));
+  },
+  _save(list) { localStorage.setItem(LS.demo, JSON.stringify(list)); },
+  async listEvents(min, max, calIds) {
+    return this._load().filter(e => calIds.includes(e.calendarId) && e.start < max && e.end > min);
+  },
+  async create(calId, data) {
+    const list = this._load();
+    list.push({ ...data, id: 'd' + Date.now(), calendarId: calId });
+    this._save(list);
+  },
+  async update(ev, calId, data) {
+    const list = this._load().map(e => e.id === ev.id ? { ...e, ...data, calendarId: calId } : e);
+    this._save(list);
+  },
+  async remove(ev) { this._save(this._load().filter(e => e.id !== ev.id)); },
+};
+
+function demoSeed() {
+  const w = startOfWeek(new Date());
+  const t = (day, h, m, durMin, title, cal, extra = {}) => {
+    const s = addDays(w, day); s.setHours(h, m, 0, 0);
+    return { id: 'seed' + Math.random().toString(36).slice(2), calendarId: cal, title, start: s, end: new Date(+s + durMin * 60000), allDay: false, ...extra };
+  };
+  const a = (day, days, title, cal) => ({ id: 'seed' + Math.random().toString(36).slice(2), calendarId: cal, title, start: addDays(w, day), end: addDays(w, day + days), allDay: true });
+  return [
+    t(0, 9, 0, 60, 'Revisione portafoglio – famiglia B.', 'lavoro', { location: 'Filiale' }),
+    t(0, 11, 30, 30, 'Call comitato investimenti', 'lavoro'),
+    t(0, 13, 0, 90, 'Pranzo con cliente', 'lavoro', { location: 'Centro' }),
+    t(1, 8, 30, 60, 'Questionario MiFID – rinnovo', 'lavoro'),
+    t(1, 18, 30, 60, 'Palestra', 'personale'),
+    t(2, 10, 0, 120, 'Incontro nuova famiglia', 'lavoro'),
+    t(2, 10, 30, 30, 'Telefonata banca depositaria', 'lavoro'),
+    t(3, 15, 0, 45, 'Tagliando camper', 'viaggi', { location: 'Officina' }),
+    t(4, 9, 30, 60, 'Report mensile clienti', 'lavoro'),
+    t(4, 20, 30, 120, 'Cena con amici', 'personale'),
+    t(6, 15, 0, 120, 'Sampdoria in casa', 'personale', { location: 'Marassi' }),
+    a(5, 2, 'Weekend in camper – Langhe', 'viaggi'),
+    t(9, 9, 0, 60, 'Ribilanciamento portafogli', 'lavoro'),
+    a(12, 1, 'Ferie', 'personale'),
+  ];
+}
+
+/* ---------------- Sorgente GOOGLE CALENDAR ---------------- *
+ * Accesso con il flusso OAuth "a reindirizzamento" (niente popup): funziona anche
+ * dall'app installata su iPhone. Il permesso dura un'ora, poi l'app lo rinnova
+ * tornando un attimo sulla pagina di Google (di solito senza chiedere nulla).
+ */
+const Google = {
+  name: 'google',
+  token: null,
+  redirectUri() { return location.origin + location.pathname.replace(/index\.html$/, ''); },
+
+  signIn(silent = false) {
+    const clientId = localStorage.getItem(LS.clientId);
+    if (!clientId) throw new Error('Manca l\'ID client di Google (Impostazioni).');
+    const st = Math.random().toString(36).slice(2);
+    sessionStorage.setItem('agenda.oauthState', st);
+    localStorage.setItem(LS.resume, JSON.stringify({ view: state.view, date: ymd(state.date) }));
+    const p = new URLSearchParams({
+      client_id: clientId, redirect_uri: this.redirectUri(), response_type: 'token',
+      scope: SCOPES, include_granted_scopes: 'true', state: st,
+    });
+    if (silent) p.set('prompt', 'none');
+    location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + p);
+    return new Promise(() => {}); // la pagina sta per essere lasciata
+  },
+
+  // Al ritorno da Google il token arriva nell'hash dell'URL.
+  handleRedirect() {
+    if (!location.hash.includes('access_token') && !location.hash.includes('error=')) return null;
+    const h = new URLSearchParams(location.hash.slice(1));
+    history.replaceState(null, '', location.pathname + location.search);
+    const expected = sessionStorage.getItem('agenda.oauthState');
+    if (expected && h.get('state') !== expected) return { error: 'Risposta di Google non valida, riprova.' };
+    if (h.get('error')) { sessionStorage.setItem('agenda.authFailed', '1'); return { error: h.get('error') === 'access_denied' ? 'Accesso negato.' : 'Accesso non riuscito (' + h.get('error') + ').' }; }
+    sessionStorage.removeItem('agenda.authFailed');
+    const tok = { value: h.get('access_token'), exp: Date.now() + (Number(h.get('expires_in')) - 120) * 1000 };
+    localStorage.setItem(LS.token, JSON.stringify(tok));
+    localStorage.setItem(LS.mode, 'google');
+    return { ok: true };
+  },
+
+  loadToken() {
+    const t = JSON.parse(localStorage.getItem(LS.token) || 'null');
+    this.token = t && t.exp > Date.now() ? t.value : null;
+    return !!this.token;
+  },
+
+  signOut() {
+    if (this.token) fetch('https://oauth2.googleapis.com/revoke?token=' + encodeURIComponent(this.token), { method: 'POST' }).catch(() => {});
+    this.token = null; localStorage.removeItem(LS.token);
+  },
+
+  async api(path, opts = {}) {
+    if (!this.loadToken()) {
+      if (sessionStorage.getItem('agenda.authFailed')) throw new Error('Sessione Google scaduta: apri Impostazioni e tocca "Accedi di nuovo".');
+      return this.signIn(true);
+    }
+    const r = await fetch(API + path, { ...opts, headers: { Authorization: 'Bearer ' + this.token, 'Content-Type': 'application/json' } });
+    if (r.status === 401) { localStorage.removeItem(LS.token); return this.signIn(true); }
+    if (!r.ok) {
+      let msg = r.status + '';
+      try { msg = (await r.json()).error.message; } catch { /* */ }
+      throw new Error('Google Calendar: ' + msg);
+    }
+    return r.status === 204 ? null : r.json();
+  },
+
+  async listCalendars() {
+    const r = await this.api('/users/me/calendarList?minAccessRole=reader&maxResults=250');
+    return r.items
+      .sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0))
+      .map(c => ({ id: c.id, summary: c.summaryOverride || c.summary, primary: !!c.primary, writable: ['owner', 'writer'].includes(c.accessRole) }));
+  },
+
+  async listEvents(min, max, calIds) {
+    const all = await Promise.all(calIds.map(async id => {
+      const out = []; let pageToken = '';
+      do {
+        const q = new URLSearchParams({ timeMin: min.toISOString(), timeMax: max.toISOString(), singleEvents: 'true', orderBy: 'startTime', maxResults: '2500' });
+        if (pageToken) q.set('pageToken', pageToken);
+        const r = await this.api(`/calendars/${encodeURIComponent(id)}/events?${q}`);
+        out.push(...r.items.filter(e => e.status !== 'cancelled').map(e => fromGoogle(e, id)));
+        pageToken = r.nextPageToken;
+      } while (pageToken);
+      return out;
+    }));
+    return all.flat();
+  },
+
+  async create(calId, data) {
+    await this.api(`/calendars/${encodeURIComponent(calId)}/events`, { method: 'POST', body: JSON.stringify(toGoogle(data)) });
+  },
+  async update(ev, calId, data) {
+    let id = ev.id;
+    if (calId !== ev.calendarId) { // spostamento su un altro calendario
+      const moved = await this.api(`/calendars/${encodeURIComponent(ev.calendarId)}/events/${encodeURIComponent(id)}/move?destination=${encodeURIComponent(calId)}`, { method: 'POST' });
+      id = moved.id;
+    }
+    await this.api(`/calendars/${encodeURIComponent(calId)}/events/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(toGoogle(data)) });
+  },
+  async remove(ev) {
+    await this.api(`/calendars/${encodeURIComponent(ev.calendarId)}/events/${encodeURIComponent(ev.id)}`, { method: 'DELETE' });
+  },
+};
+
+function fromGoogle(e, calId) {
+  const allDay = !!e.start.date;
+  return {
+    id: e.id, calendarId: calId, title: e.summary || '(senza titolo)', allDay,
+    start: allDay ? parseYmd(e.start.date) : new Date(e.start.dateTime),
+    end: allDay ? parseYmd(e.end.date) : new Date(e.end.dateTime),
+    location: e.location || '', description: e.description || '',
+    recurring: !!e.recurringEventId, readOnly: e.locked || false,
+  };
+}
+function toGoogle(d) {
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const base = { summary: d.title, location: d.location || '', description: d.description || '' };
+  if (d.allDay) return { ...base, start: { date: ymd(d.start) }, end: { date: ymd(d.end) } };
+  return { ...base, start: { dateTime: d.start.toISOString(), timeZone: tz }, end: { dateTime: d.end.toISOString(), timeZone: tz } };
+}
+
+/* ---------------- Stato ---------------- */
+const state = {
+  view: localStorage.getItem(LS.view) || (matchMedia('(max-width: 600px)').matches ? 'day' : 'week'),
+  date: startOfDay(new Date()),
+  backend: Demo,
+  calendars: [],
+  hidden: new Set(JSON.parse(localStorage.getItem(LS.hidden) || '[]')),
+  events: [],
+  loadSeq: 0,
+};
+const calColor = id => { const i = state.calendars.findIndex(c => c.id === id); return PALETTE[(i < 0 ? 0 : i) % PALETTE.length]; };
+const visibleCalIds = () => state.calendars.filter(c => !state.hidden.has(c.id)).map(c => c.id);
+
+function range() {
+  if (state.view === 'day') return [state.date, addDays(state.date, 1)];
+  if (state.view === 'week') { const s = startOfWeek(state.date); return [s, addDays(s, 7)]; }
+  const first = new Date(state.date.getFullYear(), state.date.getMonth(), 1);
+  const s = startOfWeek(first);
+  return [s, addDays(s, 42)];
+}
+
+async function load() {
+  const seq = ++state.loadSeq;
+  document.body.classList.add('loading');
+  try {
+    if (!state.calendars.length) state.calendars = await state.backend.listCalendars();
+    const [a, b] = range();
+    const evs = await state.backend.listEvents(a, b, visibleCalIds());
+    if (seq !== state.loadSeq) return;
+    state.events = evs.sort((x, y) => x.start - y.start);
+  } catch (e) {
+    toast(e.message || String(e));
+  } finally {
+    if (seq === state.loadSeq) document.body.classList.remove('loading');
+  }
+  render();
+}
+
+/* ---------------- Render ---------------- */
+function render() {
+  $$('.views button').forEach(b => b.classList.toggle('active', b.dataset.view === state.view));
+  const d = state.date;
+  if (state.view === 'day') $('#period').textContent = fmt(d, { weekday: 'short', day: 'numeric', month: 'long' });
+  else if (state.view === 'month') $('#period').textContent = fmt(d, { month: 'long', year: 'numeric' });
+  else {
+    const s = startOfWeek(d), e = addDays(s, 6);
+    $('#period').textContent = s.getMonth() === e.getMonth()
+      ? `${s.getDate()}–${e.getDate()} ${fmt(e, { month: 'long', year: 'numeric' })}`
+      : `${s.getDate()} ${fmt(s, { month: 'short' })} – ${e.getDate()} ${fmt(e, { month: 'short', year: 'numeric' })}`;
+  }
+  const main = $('#main');
+  const old = $('.tscroll', main);
+  state.keepScroll = old && main.dataset.key === state.view + ymd(state.date) ? old.scrollTop : null;
+  main.dataset.key = state.view + ymd(state.date);
+  main.innerHTML = '';
+  if (state.view === 'month') main.append(renderMonth());
+  else main.append(renderTime(state.view === 'day' ? [d] : [...Array(7)].map((_, i) => addDays(startOfWeek(d), i))));
+  renderBanner();
+}
+
+function eventsOn(day) {
+  const s = day, e = addDays(day, 1);
+  return state.events.filter(ev => ev.start < e && ev.end > s);
+}
+
+function renderMonth() {
+  const wrap = document.createElement('div'); wrap.className = 'month';
+  const dow = document.createElement('div'); dow.className = 'dow';
+  ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'].forEach(n => dow.insertAdjacentHTML('beforeend', `<div>${n}</div>`));
+  const grid = document.createElement('div'); grid.className = 'mgrid';
+  const [s] = range(); const today = new Date(); const maxShow = matchMedia('(max-width: 600px)').matches ? 3 : 4;
+  for (let i = 0; i < 42; i++) {
+    const day = addDays(s, i);
+    const cell = document.createElement('div');
+    cell.className = 'mcell' + (day.getMonth() !== state.date.getMonth() ? ' out' : '') + (sameDay(day, today) ? ' today' : '') + (isWeekend(day) ? ' weekend' : '');
+    cell.innerHTML = `<div class="mnum">${day.getDate()}</div>`;
+    const evs = eventsOn(day).sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start));
+    evs.slice(0, maxShow).forEach(ev => {
+      const el = document.createElement('div');
+      el.className = 'mev ' + (ev.allDay ? 'allday' : 'timed');
+      el.style.setProperty('--c', calColor(ev.calendarId));
+      el.innerHTML = ev.allDay ? esc(ev.title) : `<span class="t">${hm(ev.start)} </span>${esc(ev.title)}`;
+      el.title = ev.title;
+      el.onclick = e => { e.stopPropagation(); openEvent(ev); };
+      cell.append(el);
+    });
+    if (evs.length > maxShow) cell.insertAdjacentHTML('beforeend', `<div class="more">+${evs.length - maxShow} altri</div>`);
+    cell.onclick = () => { state.date = day; setView('day'); };
+    grid.append(cell);
+  }
+  wrap.append(dow, grid);
+  return wrap;
+}
+
+function renderTime(days) {
+  const wrap = document.createElement('div');
+  wrap.className = 'tview ' + (days.length > 1 ? 'week' : 'day');
+  wrap.style.setProperty('--days', days.length);
+  const today = new Date();
+
+  const head = document.createElement('div'); head.className = 'thead';
+  head.innerHTML = '<div></div>' + days.map(d => `<div class="dh${sameDay(d, today) ? ' today' : ''}" data-d="${ymd(d)}"><div class="wd">${fmt(d, { weekday: 'short' })}</div><div class="dn">${d.getDate()}</div></div>`).join('');
+  head.querySelectorAll('.dh').forEach(h => h.onclick = () => { state.date = parseYmd(h.dataset.d); setView('day'); });
+
+  const adRow = document.createElement('div'); adRow.className = 'allday-row';
+  adRow.innerHTML = '<div class="lbl">tutto il<br>giorno</div>';
+  days.forEach(d => {
+    const c = document.createElement('div'); c.className = 'ad';
+    eventsOn(d).filter(e => e.allDay || (e.end - e.start) >= 864e5).forEach(ev => {
+      const el = document.createElement('div'); el.className = 'adev';
+      el.style.setProperty('--c', calColor(ev.calendarId)); el.textContent = ev.title; el.title = ev.title;
+      el.onclick = () => openEvent(ev); c.append(el);
+    });
+    adRow.append(c);
+  });
+
+  const scroll = document.createElement('div'); scroll.className = 'tscroll';
+  const grid = document.createElement('div'); grid.className = 'tgrid';
+  const hours = document.createElement('div'); hours.className = 'hours';
+  for (let h = 0; h < 24; h++) hours.insertAdjacentHTML('beforeend', `<div>${pad(h)}:00</div>`);
+  grid.append(hours);
+  const H = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hour')) || 52;
+
+  days.forEach(d => {
+    const col = document.createElement('div'); col.className = 'col' + (isWeekend(d) ? ' weekend' : '');
+    col.style.height = (24 * H) + 'px';
+    col.onclick = e => {
+      if (e.target !== col) return;
+      const mins = Math.floor((e.offsetY / H) * 2) * 30;
+      const s = new Date(d); s.setMinutes(mins);
+      openEvent(null, s);
+    };
+    const timed = eventsOn(d).filter(e => !e.allDay && (e.end - e.start) < 864e5);
+    layoutColumns(timed, d).forEach(({ ev, top, height, left, width }) => {
+      const el = document.createElement('div'); el.className = 'ev';
+      el.style.cssText = `top:${top * H}px;height:${Math.max(height * H - 2, 18)}px;left:calc(${left * 100}% + 2px);width:calc(${width * 100}% - 4px)`;
+      el.style.setProperty('--c', calColor(ev.calendarId));
+      el.innerHTML = `<b>${esc(ev.title)}</b><span class="t">${hm(ev.start)}–${hm(ev.end)}${ev.location ? ' · ' + esc(ev.location) : ''}</span>`;
+      el.onclick = () => openEvent(ev);
+      col.append(el);
+    });
+    if (sameDay(d, today)) {
+      const now = document.createElement('div'); now.className = 'now';
+      now.style.top = ((today.getHours() + today.getMinutes() / 60) * H) + 'px';
+      col.append(now);
+    }
+    grid.append(col);
+  });
+  scroll.append(grid);
+  wrap.append(head, adRow, scroll);
+  requestAnimationFrame(() => {
+    if (state.keepScroll != null) { scroll.scrollTop = state.keepScroll; return; }
+    const focusH = days.some(d => sameDay(d, today)) ? Math.max(today.getHours() - 2, 0) : 7;
+    scroll.scrollTop = focusH * H;
+  });
+  return wrap;
+}
+
+// Sistema affiancati gli eventi che si sovrappongono.
+function layoutColumns(evs, day) {
+  const dayStart = +day, dayEnd = +addDays(day, 1);
+  const items = evs.map(ev => {
+    const s = Math.max(+ev.start, dayStart), e = Math.min(+ev.end, dayEnd);
+    return { ev, s, e: Math.max(e, s + 15 * 60000) };
+  }).sort((a, b) => a.s - b.s || b.e - a.e);
+  const out = []; let cluster = []; let clusterEnd = 0;
+  const flush = () => {
+    const cols = [];
+    cluster.forEach(it => {
+      let c = cols.findIndex(end => end <= it.s);
+      if (c < 0) { c = cols.length; cols.push(0); }
+      cols[c] = it.e; it.col = c;
+    });
+    cluster.forEach(it => out.push({
+      ev: it.ev, top: (it.s - dayStart) / 36e5, height: (it.e - it.s) / 36e5,
+      left: it.col / cols.length, width: 1 / cols.length,
+    }));
+    cluster = [];
+  };
+  items.forEach(it => {
+    if (cluster.length && it.s >= clusterEnd) flush();
+    cluster.push(it); clusterEnd = Math.max(clusterEnd, it.e);
+  });
+  if (cluster.length) flush();
+  return out;
+}
+
+function renderBanner() {
+  const b = $('#banner');
+  if (state.backend === Demo) {
+    b.hidden = false;
+    b.innerHTML = 'Stai usando dati demo, salvati solo su questo dispositivo. <button id="bannerConnect">Collega Google</button>';
+    $('#bannerConnect').onclick = openSettings;
+  } else b.hidden = true;
+}
+
+/* ---------------- Modulo evento ---------------- */
+let editing = null;
+
+function openEvent(ev, startAt) {
+  editing = ev;
+  const f = $('#eventForm');
+  f.reset(); $('#formError').hidden = true;
+  const sel = f.calendarId;
+  sel.innerHTML = state.calendars.filter(c => c.writable || (ev && c.id === ev.calendarId))
+    .map(c => `<option value="${esc(c.id)}">${esc(c.summary)}</option>`).join('');
+  $('#eventDlgTitle').textContent = ev ? 'Modifica impegno' : 'Nuovo impegno';
+  $('#deleteBtn').hidden = !ev; $('#deleteBtn').textContent = 'Elimina'; $('#deleteBtn').dataset.armed = '';
+
+  let s, e, allDay = false;
+  if (ev) {
+    s = ev.start; e = ev.end; allDay = ev.allDay;
+    f.title.value = ev.title; f.location.value = ev.location || ''; f.description.value = ev.description || '';
+    sel.value = ev.calendarId;
+  } else {
+    s = startAt || roundUp(new Date());
+    if (!startAt && !sameDay(state.date, new Date())) { s = new Date(state.date); s.setHours(9, 0, 0, 0); }
+    e = new Date(+s + 60 * 60000);
+    const firstVisible = state.calendars.find(c => c.writable && !state.hidden.has(c.id));
+    if (firstVisible) sel.value = firstVisible.id;
+  }
+  f.allDay.checked = allDay;
+  f.startDate.value = ymd(s);
+  f.endDate.value = ymd(allDay ? addDays(e, -1) : e); // per Google la fine "tutto il giorno" è esclusiva
+  f.startTime.value = allDay ? '09:00' : hm(s);
+  f.endTime.value = allDay ? '10:00' : hm(e);
+  syncAllDay();
+  if (ev && ev.recurring) showFormError('Evento ricorrente: le modifiche valgono solo per questa occorrenza.', true);
+  $('#eventDlg').showModal();
+  if (!ev) setTimeout(() => f.title.focus(), 50);
+}
+const roundUp = d => { const x = new Date(d); x.setMinutes(Math.ceil(x.getMinutes() / 30) * 30, 0, 0); return x; };
+function syncAllDay() { $('.grid2').classList.toggle('allday', $('#eventForm').allDay.checked); }
+function showFormError(msg, info) { const p = $('#formError'); p.textContent = msg; p.hidden = false; p.style.opacity = info ? .85 : 1; }
+
+function readForm() {
+  const f = $('#eventForm');
+  const allDay = f.allDay.checked;
+  let start, end;
+  if (allDay) { start = parseYmd(f.startDate.value); end = addDays(parseYmd(f.endDate.value), 1); }
+  else { start = at(f.startDate.value, f.startTime.value); end = at(f.endDate.value, f.endTime.value); }
+  if (end <= start) throw new Error('La fine deve essere dopo l\'inizio.');
+  return { calId: f.calendarId.value, data: { title: f.title.value.trim(), allDay, start, end, location: f.location.value.trim(), description: f.description.value.trim() } };
+}
+
+async function save(e) {
+  e.preventDefault();
+  let parsed;
+  try { parsed = readForm(); } catch (err) { return showFormError(err.message); }
+  const btn = $('#saveBtn'); btn.disabled = true;
+  try {
+    if (editing) await state.backend.update(editing, parsed.calId, parsed.data);
+    else await state.backend.create(parsed.calId, parsed.data);
+    $('#eventDlg').close();
+    toast(editing ? 'Impegno aggiornato' : 'Impegno creato');
+    state.date = startOfDay(parsed.data.start);
+    await load();
+  } catch (err) { showFormError(err.message); }
+  finally { btn.disabled = false; }
+}
+
+async function del() {
+  const b = $('#deleteBtn');
+  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tocca di nuovo per eliminare'; return; }
+  try {
+    await state.backend.remove(editing);
+    $('#eventDlg').close(); toast('Impegno eliminato'); await load();
+  } catch (err) { showFormError(err.message); }
+}
+
+/* ---------------- Impostazioni ---------------- */
+function openSettings() {
+  $('#clientIdInput').value = localStorage.getItem(LS.clientId) || '';
+  const google = state.backend === Google;
+  $('#connStatus').textContent = google ? 'Collegato a Google Calendar.' : 'Non collegato: stai usando i dati demo.';
+  const expired = google && !Google.loadToken() && sessionStorage.getItem('agenda.authFailed');
+  $('#connectBtn').textContent = expired ? 'Accedi di nuovo' : google ? 'Scollega Google' : 'Collega Google Calendar';
+  $('#connectBtn').dataset.action = expired ? 'relogin' : google ? 'logout' : 'login';
+  $('#demoBtn').hidden = !google ? false : true;
+  $('#demoBtn').textContent = 'Ripristina dati demo';
+  renderCalList();
+  $('#settingsDlg').showModal();
+}
+function renderCalList() {
+  const box = $('#calList'); box.innerHTML = '';
+  state.calendars.forEach(c => {
+    const l = document.createElement('label');
+    l.innerHTML = `<input type="checkbox" ${state.hidden.has(c.id) ? '' : 'checked'}><span class="swatch" style="--c:${calColor(c.id)}"></span>${esc(c.summary)}${c.writable ? '' : ' <span class="muted">(sola lettura)</span>'}`;
+    l.querySelector('input').onchange = ev => {
+      ev.target.checked ? state.hidden.delete(c.id) : state.hidden.add(c.id);
+      localStorage.setItem(LS.hidden, JSON.stringify([...state.hidden]));
+      load();
+    };
+    box.append(l);
+  });
+}
+
+/* ---------------- Varie ---------------- */
+let toastT;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 3200); }
+function setView(v) { state.view = v; localStorage.setItem(LS.view, v); load(); }
+function move(dir) {
+  const d = state.date;
+  state.date = state.view === 'day' ? addDays(d, dir) : state.view === 'week' ? addDays(d, 7 * dir) : new Date(d.getFullYear(), d.getMonth() + dir, 1);
+  load();
+}
+
+function bind() {
+  $$('.views button').forEach(b => b.onclick = () => setView(b.dataset.view));
+  $('#prevBtn').onclick = () => move(-1);
+  $('#nextBtn').onclick = () => move(1);
+  $('#todayBtn').onclick = () => { state.date = startOfDay(new Date()); load(); };
+  $('#syncBtn').onclick = () => { state.calendars = []; load().then(() => toast('Aggiornato')); };
+  $('#fab').onclick = () => openEvent(null);
+  $('#settingsBtn').onclick = openSettings;
+  $('#eventForm').onsubmit = save;
+  $('#eventForm').allDay.onchange = syncAllDay;
+  $('#eventForm').startDate.onchange = e => { const f = $('#eventForm'); if (f.endDate.value < e.target.value) f.endDate.value = e.target.value; };
+  $('#cancelBtn').onclick = () => $('#eventDlg').close();
+  $('#deleteBtn').onclick = del;
+  $('#closeSettingsBtn').onclick = () => $('#settingsDlg').close();
+  $('#connectBtn').onclick = () => {
+    if ($('#connectBtn').dataset.action === 'relogin') { sessionStorage.removeItem('agenda.authFailed'); Google.signIn(false); return; }
+    if (state.backend === Google) {
+      Google.signOut(); localStorage.setItem(LS.mode, 'demo');
+      state.backend = Demo; state.calendars = []; $('#settingsDlg').close(); load(); return;
+    }
+    const id = $('#clientIdInput').value.trim();
+    if (!/\.apps\.googleusercontent\.com$/.test(id)) { toast('Incolla l\'ID client che finisce con .apps.googleusercontent.com'); return; }
+    if (location.protocol === 'file:') { toast('Per collegare Google l\'app va aperta da un indirizzo web (https o localhost).'); return; }
+    localStorage.setItem(LS.clientId, id);
+    Google.signIn(false);
+  };
+  $('#demoBtn').onclick = () => { localStorage.removeItem(LS.demo); state.calendars = []; $('#settingsDlg').close(); load(); toast('Dati demo ripristinati'); };
+
+  // scorciatoie da tastiera (Mac)
+  document.addEventListener('keydown', e => {
+    if (document.querySelector('dialog[open]') || e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key.toLowerCase();
+    if (k === 'arrowleft' || k === 'j') move(-1);
+    else if (k === 'arrowright' || k === 'k') move(1);
+    else if (k === 't') $('#todayBtn').click();
+    else if (k === 'g' || k === 'd') setView('day');
+    else if (k === 's' || k === 'w') setView('week');
+    else if (k === 'm') setView('month');
+    else if (k === 'n' || k === 'c') { e.preventDefault(); openEvent(null); }
+  });
+  // ricarica quando l'app torna in primo piano
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  // aggiorna la linea "adesso" ogni minuto
+  setInterval(() => { if (!document.querySelector('dialog[open]')) render(); }, 60000);
+}
+
+function init() {
+  bind();
+  const r = Google.handleRedirect();
+  if (r && r.error) toast(r.error);
+  const resume = JSON.parse(localStorage.getItem(LS.resume) || 'null');
+  if (r && resume) { state.view = resume.view; state.date = parseYmd(resume.date); }
+  localStorage.removeItem(LS.resume);
+  if (localStorage.getItem(LS.mode) === 'google') state.backend = Google;
+  load();
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+init();

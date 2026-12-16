@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Agenda</title>
+  <meta name="theme-color" content="#14253D">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Agenda">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="row1">
+      <div class="brand">
+        <img src="icons/icon-192.png" alt="" width="28" height="28">
+        <span>Agenda</span>
+      </div>
+      <h1 id="period"></h1>
+      <div class="actions">
+        <button id="syncBtn" class="icon-btn" title="Aggiorna" aria-label="Aggiorna">&#x21bb;</button>
+        <button id="settingsBtn" class="icon-btn" title="Impostazioni" aria-label="Impostazioni">&#9881;</button>
+      </div>
+    </div>
+    <div class="row2">
+      <div class="nav">
+        <button id="prevBtn" class="icon-btn" aria-label="Precedente">&#8249;</button>
+        <button id="todayBtn" class="pill">Oggi</button>
+        <button id="nextBtn" class="icon-btn" aria-label="Successivo">&#8250;</button>
+      </div>
+      <div class="views" role="tablist">
+        <button data-view="day" role="tab">Giorno</button>
+        <button data-view="week" role="tab">Settimana</button>
+        <button data-view="month" role="tab">Mese</button>
+      </div>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" hidden></div>
+  <main id="main"></main>
+  <button id="fab" class="fab" aria-label="Nuovo impegno">+</button>
+
+  <!-- Modulo evento -->
+  <dialog id="eventDlg">
+    <form id="eventForm" method="dialog">
+      <h2 id="eventDlgTitle">Nuovo impegno</h2>
+      <label>Titolo
+        <input name="title" required autocomplete="off" placeholder="Es. Revisione portafoglio">
+      </label>
+      <label>Calendario
+        <select name="calendarId"></select>
+      </label>
+      <label class="check"><input type="checkbox" name="allDay"> Tutto il giorno</label>
+      <div class="grid2">
+        <label>Inizio <input type="date" name="startDate" required></label>
+        <label class="time">Ora <input type="time" name="startTime" step="300"></label>
+        <label>Fine <input type="date" name="endDate" required></label>
+        <label class="time">Ora <input type="time" name="endTime" step="300"></label>
+      </div>
+      <label>Luogo <input name="location" autocomplete="off"></label>
+      <label>Note <textarea name="description" rows="3"></textarea></label>
+      <p id="formError" class="form-error" hidden></p>
+      <div class="dlg-actions">
+        <button type="button" id="deleteBtn" class="btn ghost danger-soft" hidden>Elimina</button>
+        <span class="spacer"></span>
+        <button type="button" id="cancelBtn" class="btn ghost">Annulla</button>
+        <button type="submit" id="saveBtn" class="btn primary">Salva</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Impostazioni -->
+  <dialog id="settingsDlg">
+    <div class="settings">
+      <h2>Impostazioni</h2>
+      <section>
+        <h3>Collegamento</h3>
+        <p id="connStatus" class="muted"></p>
+        <label>ID client OAuth di Google
+          <input id="clientIdInput" autocomplete="off" spellcheck="false" placeholder="xxxx.apps.googleusercontent.com">
+        </label>
+        <div class="dlg-actions">
+          <button type="button" id="connectBtn" class="btn primary">Collega Google Calendar</button>
+          <button type="button" id="demoBtn" class="btn ghost">Usa dati demo</button>
+        </div>
+      </section>
+      <section>
+        <h3>Calendari visibili</h3>
+        <div id="calList" class="cal-list"></div>
+      </section>
+      <div class="dlg-actions">
+        <span class="spacer"></span>
+        <button type="button" id="closeSettingsBtn" class="btn ghost">Chiudi</button>
+      </div>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status"></div>
+  <script src="app.js"></script>
+</body>
+</html>
