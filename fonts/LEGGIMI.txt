@@ -1,0 +1,3 @@
+Carlito (metricamente compatibile con Calibri) - SIL Open Font License 1.1
+https://fonts.google.com/specimen/Carlito
+Su Mac con Office installato l'app usa direttamente Calibri; altrove (iPhone) usa Carlito.

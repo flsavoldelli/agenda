@@ -55,6 +55,10 @@
       <label>Calendario
         <select name="calendarId"></select>
       </label>
+      <div class="seg" role="radiogroup" aria-label="Tipo di impegno">
+        <label class="pers"><input type="radio" name="tipo" value="personale"> Personale</label>
+        <label><input type="radio" name="tipo" value="lavoro"> Lavoro</label>
+      </div>
       <label class="check"><input type="checkbox" name="allDay"> Tutto il giorno</label>
       <div class="grid2">
         <label>Inizio <input type="date" name="startDate" required></label>
@@ -90,7 +94,13 @@
         </div>
       </section>
       <section>
-        <h3>Calendari visibili</h3>
+        <h3>Calendari</h3>
+        <p class="muted">Scegli quali vedere e se di default sono di lavoro o personali. Ogni impegno può comunque essere segnato diversamente dal suo modulo.</p>
+        <div class="legend">
+          <span><i style="background:#1E3556;border-left:3px solid #8FB3D9"></i>Lavoro</span>
+          <span><i style="background:#E2ECF7;border-left:3px solid #2F5D8A"></i>Personale</span>
+          <span><i style="border:1px dashed #8FB3D9"></i>Festività</span>
+        </div>
         <div id="calList" class="cal-list"></div>
       </section>
       <div class="dlg-actions">

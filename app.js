@@ -8,12 +8,14 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
 // Colori calendari: solo blu e toni affini, niente rosso.
-const PALETTE = ['#2F5D8A', '#14253D', '#2A7F8F', '#6B8FB3', '#B98A3E', '#4A5D73', '#3F73A8', '#5E7F6E'];
+const PALETTE = ['#2F5D8A', '#2A7F8F', '#6B8FB3', '#3F73A8', '#4A5D73', '#1E6F7A', '#7FA6CC', '#14253D'];
+// Fascia oraria visibile nelle viste giorno/settimana
+const START_H = 6, END_H = 22;
 const SCOPES = 'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly';
 const API = 'https://www.googleapis.com/calendar/v3';
 const LS = {
   clientId: 'agenda.clientId', mode: 'agenda.mode', view: 'agenda.view',
-  hidden: 'agenda.hiddenCals', demo: 'agenda.demoEvents', token: 'agenda.token', resume: 'agenda.resume',
+  hidden: 'agenda.hiddenCals', calTypes: 'agenda.calTypes', demo: 'agenda.demoEvents', token: 'agenda.token', resume: 'agenda.resume',
 };
 
 /* ---------------- Date ---------------- */
@@ -199,11 +201,13 @@ function fromGoogle(e, calId) {
     end: allDay ? parseYmd(e.end.date) : new Date(e.end.dateTime),
     location: e.location || '', description: e.description || '',
     recurring: !!e.recurringEventId, readOnly: e.locked || false,
+    tipo: e.extendedProperties?.private?.agendaTipo || null,
   };
 }
 function toGoogle(d) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const base = { summary: d.title, location: d.location || '', description: d.description || '' };
+  const base = { summary: d.title, location: d.location || '', description: d.description || '',
+    extendedProperties: { private: { agendaTipo: d.tipo } } };
   if (d.allDay) return { ...base, start: { date: ymd(d.start) }, end: { date: ymd(d.end) } };
   return { ...base, start: { dateTime: d.start.toISOString(), timeZone: tz }, end: { dateTime: d.end.toISOString(), timeZone: tz } };
 }
@@ -219,6 +223,15 @@ const state = {
   loadSeq: 0,
 };
 const calColor = id => { const i = state.calendars.findIndex(c => c.id === id); return PALETTE[(i < 0 ? 0 : i) % PALETTE.length]; };
+const calTypes = () => JSON.parse(localStorage.getItem(LS.calTypes) || '{}');
+function calType(id) {
+  const t = calTypes()[id]; if (t) return t;
+  const c = state.calendars.find(x => x.id === id) || {};
+  if (/#holiday@|holiday|festivit/i.test(id + ' ' + (c.summary || ''))) return 'festivita';
+  if (/lavor|work|uffic|client|banca/i.test(c.summary || '')) return 'lavoro';
+  return 'personale';
+}
+const typeOf = ev => ev.tipo || calType(ev.calendarId);
 const visibleCalIds = () => state.calendars.filter(c => !state.hidden.has(c.id)).map(c => c.id);
 
 function range() {
@@ -287,7 +300,7 @@ function renderMonth() {
     const evs = eventsOn(day).sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start));
     evs.slice(0, maxShow).forEach(ev => {
       const el = document.createElement('div');
-      el.className = 'mev ' + (ev.allDay ? 'allday' : 'timed');
+      el.className = 'mev ' + typeOf(ev);
       el.style.setProperty('--c', calColor(ev.calendarId));
       el.innerHTML = ev.allDay ? esc(ev.title) : `<span class="t">${hm(ev.start)} </span>${esc(ev.title)}`;
       el.title = ev.title;
@@ -317,7 +330,7 @@ function renderTime(days) {
   days.forEach(d => {
     const c = document.createElement('div'); c.className = 'ad';
     eventsOn(d).filter(e => e.allDay || (e.end - e.start) >= 864e5).forEach(ev => {
-      const el = document.createElement('div'); el.className = 'adev';
+      const el = document.createElement('div'); el.className = 'adev ' + typeOf(ev);
       el.style.setProperty('--c', calColor(ev.calendarId)); el.textContent = ev.title; el.title = ev.title;
       el.onclick = () => openEvent(ev); c.append(el);
     });
@@ -327,31 +340,31 @@ function renderTime(days) {
   const scroll = document.createElement('div'); scroll.className = 'tscroll';
   const grid = document.createElement('div'); grid.className = 'tgrid';
   const hours = document.createElement('div'); hours.className = 'hours';
-  for (let h = 0; h < 24; h++) hours.insertAdjacentHTML('beforeend', `<div>${pad(h)}:00</div>`);
+  for (let h = START_H; h < END_H; h++) hours.insertAdjacentHTML('beforeend', `<div>${pad(h)}:00</div>`);
   grid.append(hours);
   const H = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hour')) || 52;
 
   days.forEach(d => {
     const col = document.createElement('div'); col.className = 'col' + (isWeekend(d) ? ' weekend' : '');
-    col.style.height = (24 * H) + 'px';
+    col.style.height = ((END_H - START_H) * H) + 'px';
     col.onclick = e => {
       if (e.target !== col) return;
-      const mins = Math.floor((e.offsetY / H) * 2) * 30;
+      const mins = START_H * 60 + Math.floor((e.offsetY / H) * 2) * 30;
       const s = new Date(d); s.setMinutes(mins);
       openEvent(null, s);
     };
     const timed = eventsOn(d).filter(e => !e.allDay && (e.end - e.start) < 864e5);
     layoutColumns(timed, d).forEach(({ ev, top, height, left, width }) => {
-      const el = document.createElement('div'); el.className = 'ev';
+      const el = document.createElement('div'); el.className = 'ev ' + typeOf(ev);
       el.style.cssText = `top:${top * H}px;height:${Math.max(height * H - 2, 18)}px;left:calc(${left * 100}% + 2px);width:calc(${width * 100}% - 4px)`;
       el.style.setProperty('--c', calColor(ev.calendarId));
-      el.innerHTML = `<b>${esc(ev.title)}</b><span class="t">${hm(ev.start)}–${hm(ev.end)}${ev.location ? ' · ' + esc(ev.location) : ''}</span>`;
+      el.innerHTML = `${height * H > 50 ? `<span class="tag">${typeOf(ev) === 'lavoro' ? 'Lavoro' : typeOf(ev) === 'festivita' ? 'Festività' : 'Personale'}</span>` : ''}<b>${esc(ev.title)}</b><span class="t">${hm(ev.start)}–${hm(ev.end)}${ev.location ? ' · ' + esc(ev.location) : ''}</span>`;
       el.onclick = () => openEvent(ev);
       col.append(el);
     });
-    if (sameDay(d, today)) {
+    if (sameDay(d, today) && today.getHours() >= START_H && today.getHours() < END_H) {
       const now = document.createElement('div'); now.className = 'now';
-      now.style.top = ((today.getHours() + today.getMinutes() / 60) * H) + 'px';
+      now.style.top = ((today.getHours() - START_H + today.getMinutes() / 60) * H) + 'px';
       col.append(now);
     }
     grid.append(col);
@@ -360,18 +373,20 @@ function renderTime(days) {
   wrap.append(head, adRow, scroll);
   requestAnimationFrame(() => {
     if (state.keepScroll != null) { scroll.scrollTop = state.keepScroll; return; }
-    const focusH = days.some(d => sameDay(d, today)) ? Math.max(today.getHours() - 2, 0) : 7;
-    scroll.scrollTop = focusH * H;
+    const focusH = days.some(d => sameDay(d, today)) ? Math.max(today.getHours() - 2, START_H) : 7;
+    scroll.scrollTop = (focusH - START_H) * H;
   });
   return wrap;
 }
 
 // Sistema affiancati gli eventi che si sovrappongono.
 function layoutColumns(evs, day) {
-  const dayStart = +day, dayEnd = +addDays(day, 1);
+  // gli impegni fuori fascia (prima delle 6 o dopo le 22) restano visibili, schiacciati ai bordi
+  const dayStart = +day + START_H * 36e5, dayEnd = +day + END_H * 36e5, minDur = 20 * 60000;
   const items = evs.map(ev => {
-    const s = Math.max(+ev.start, dayStart), e = Math.min(+ev.end, dayEnd);
-    return { ev, s, e: Math.max(e, s + 15 * 60000) };
+    const s = Math.min(Math.max(+ev.start, dayStart), dayEnd - minDur);
+    const e = Math.min(Math.max(+ev.end, s + minDur), dayEnd);
+    return { ev, s, e };
   }).sort((a, b) => a.s - b.s || b.e - a.e);
   const out = []; let cluster = []; let clusterEnd = 0;
   const flush = () => {
@@ -429,6 +444,9 @@ function openEvent(ev, startAt) {
     const firstVisible = state.calendars.find(c => c.writable && !state.hidden.has(c.id));
     if (firstVisible) sel.value = firstVisible.id;
   }
+  const setTipo = t => { f.querySelector(`input[name=tipo][value="${t === 'lavoro' ? 'lavoro' : 'personale'}"]`).checked = true; };
+  setTipo(ev ? typeOf(ev) : calType(sel.value));
+  sel.onchange = () => { if (!ev || !ev.tipo) setTipo(calType(sel.value)); };
   f.allDay.checked = allDay;
   f.startDate.value = ymd(s);
   f.endDate.value = ymd(allDay ? addDays(e, -1) : e); // per Google la fine "tutto il giorno" è esclusiva
@@ -450,7 +468,8 @@ function readForm() {
   if (allDay) { start = parseYmd(f.startDate.value); end = addDays(parseYmd(f.endDate.value), 1); }
   else { start = at(f.startDate.value, f.startTime.value); end = at(f.endDate.value, f.endTime.value); }
   if (end <= start) throw new Error('La fine deve essere dopo l\'inizio.');
-  return { calId: f.calendarId.value, data: { title: f.title.value.trim(), allDay, start, end, location: f.location.value.trim(), description: f.description.value.trim() } };
+  const tipo = (f.querySelector('input[name=tipo]:checked') || {}).value || 'personale';
+  return { calId: f.calendarId.value, data: { title: f.title.value.trim(), allDay, tipo, start, end, location: f.location.value.trim(), description: f.description.value.trim() } };
 }
 
 async function save(e) {
@@ -494,14 +513,20 @@ function openSettings() {
 function renderCalList() {
   const box = $('#calList'); box.innerHTML = '';
   state.calendars.forEach(c => {
+    const row = document.createElement('div'); row.className = 'cal-row';
     const l = document.createElement('label');
     l.innerHTML = `<input type="checkbox" ${state.hidden.has(c.id) ? '' : 'checked'}><span class="swatch" style="--c:${calColor(c.id)}"></span>${esc(c.summary)}${c.writable ? '' : ' <span class="muted">(sola lettura)</span>'}`;
+    const sel = document.createElement('select');
+    sel.innerHTML = '<option value="personale">Personale</option><option value="lavoro">Lavoro</option><option value="festivita">Festività</option>';
+    sel.value = calType(c.id);
+    sel.onchange = () => { const m = calTypes(); m[c.id] = sel.value; localStorage.setItem(LS.calTypes, JSON.stringify(m)); render(); };
+    row.append(l, sel);
     l.querySelector('input').onchange = ev => {
       ev.target.checked ? state.hidden.delete(c.id) : state.hidden.add(c.id);
       localStorage.setItem(LS.hidden, JSON.stringify([...state.hidden]));
       load();
     };
-    box.append(l);
+    box.append(row);
   });
 }
 
