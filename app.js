@@ -8,7 +8,13 @@ const $ = (s, r = document) => r.querySelector(s);
 const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 
 // Colori calendari: solo blu e toni affini, niente rosso.
-const PALETTE = ['#2F5D8A', '#2A7F8F', '#6B8FB3', '#3F73A8', '#4A5D73', '#1E6F7A', '#7FA6CC', '#14253D'];
+const PALETTE = ['#3F679E', '#1F3A68', '#8FA9CF', '#6FB3BC', '#4A90D9', '#12233F', '#5E7FB0', '#0E4A57'];
+const TIPI = { lavoro: 'Lavoro', clienti: 'Clienti', personale: 'Privato', viaggi: 'Viaggi', festivita: 'Festività' };
+const isWork = t => t === 'lavoro' || t === 'clienti';
+const ICONS = {
+  work: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="1.5" y="4.5" width="13" height="9" rx="1.5"/><path d="M5.5 4.5V3a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v1.5M1.5 8.5h13"/></svg>',
+  home: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 7.5 8 2.5l6 5M3.5 6.5V13.5h9V6.5"/><path d="M6.5 13.5v-4h3v4"/></svg>',
+};
 // Fascia oraria visibile nelle viste giorno/settimana
 const START_H = 6, END_H = 22;
 const SCOPES = 'https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly';
@@ -72,12 +78,12 @@ function demoSeed() {
   };
   const a = (day, days, title, cal) => ({ id: 'seed' + Math.random().toString(36).slice(2), calendarId: cal, title, start: addDays(w, day), end: addDays(w, day + days), allDay: true });
   return [
-    t(0, 9, 0, 60, 'Revisione portafoglio – famiglia B.', 'lavoro', { location: 'Filiale' }),
+    t(0, 9, 0, 60, 'Revisione portafoglio – famiglia B.', 'lavoro', { location: 'Filiale', tipo: 'clienti' }),
     t(0, 11, 30, 30, 'Call comitato investimenti', 'lavoro'),
-    t(0, 13, 0, 90, 'Pranzo con cliente', 'lavoro', { location: 'Centro' }),
+    t(0, 13, 0, 90, 'Pranzo con cliente', 'lavoro', { location: 'Centro', tipo: 'clienti' }),
     t(1, 8, 30, 60, 'Questionario MiFID – rinnovo', 'lavoro'),
     t(1, 18, 30, 60, 'Palestra', 'personale'),
-    t(2, 10, 0, 120, 'Incontro nuova famiglia', 'lavoro'),
+    t(2, 10, 0, 120, 'Incontro nuova famiglia', 'lavoro', { tipo: 'clienti' }),
     t(2, 10, 30, 30, 'Telefonata banca depositaria', 'lavoro'),
     t(3, 15, 0, 45, 'Tagliando camper', 'viaggi', { location: 'Officina' }),
     t(4, 9, 30, 60, 'Report mensile clienti', 'lavoro'),
@@ -221,6 +227,7 @@ const state = {
   hidden: new Set(JSON.parse(localStorage.getItem(LS.hidden) || '[]')),
   events: [],
   loadSeq: 0,
+  filter: 'tutti', // filtro vista giorno: tutti | lavoro | personale
 };
 const calColor = id => { const i = state.calendars.findIndex(c => c.id === id); return PALETTE[(i < 0 ? 0 : i) % PALETTE.length]; };
 const calTypes = () => JSON.parse(localStorage.getItem(LS.calTypes) || '{}');
@@ -228,7 +235,9 @@ function calType(id) {
   const t = calTypes()[id]; if (t) return t;
   const c = state.calendars.find(x => x.id === id) || {};
   if (/#holiday@|holiday|festivit/i.test(id + ' ' + (c.summary || ''))) return 'festivita';
-  if (/lavor|work|uffic|client|banca/i.test(c.summary || '')) return 'lavoro';
+  if (/client/i.test(c.summary || '')) return 'clienti';
+  if (/lavor|work|uffic|banca/i.test(c.summary || '')) return 'lavoro';
+  if (/viagg|camper|travel|trip/i.test(c.summary || '')) return 'viaggi';
   return 'personale';
 }
 const typeOf = ev => ev.tipo || calType(ev.calendarId);
@@ -283,7 +292,9 @@ function render() {
 
 function eventsOn(day) {
   const s = day, e = addDays(day, 1);
-  return state.events.filter(ev => ev.start < e && ev.end > s);
+  const f = state.view === 'day' ? state.filter : 'tutti';
+  return state.events.filter(ev => ev.start < e && ev.end > s &&
+    (f === 'tutti' || (f === 'lavoro') === isWork(typeOf(ev))));
 }
 
 function renderMonth() {
@@ -300,9 +311,9 @@ function renderMonth() {
     const evs = eventsOn(day).sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start));
     evs.slice(0, maxShow).forEach(ev => {
       const el = document.createElement('div');
-      el.className = 'mev ' + typeOf(ev);
+      el.className = 'mev ' + typeOf(ev) + (ev.allDay ? ' allday' : '');
       el.style.setProperty('--c', calColor(ev.calendarId));
-      el.innerHTML = ev.allDay ? esc(ev.title) : `<span class="t">${hm(ev.start)} </span>${esc(ev.title)}`;
+      el.innerHTML = `<span class="mk"></span><span class="tx">${ev.allDay ? '' : `<span class="t">${hm(ev.start)} </span>`}${esc(ev.title)}</span>`;
       el.title = ev.title;
       el.onclick = e => { e.stopPropagation(); openEvent(ev); };
       cell.append(el);
@@ -355,10 +366,11 @@ function renderTime(days) {
     };
     const timed = eventsOn(d).filter(e => !e.allDay && (e.end - e.start) < 864e5);
     layoutColumns(timed, d).forEach(({ ev, top, height, left, width }) => {
-      const el = document.createElement('div'); el.className = 'ev ' + typeOf(ev);
+      const tp = typeOf(ev);
+      const el = document.createElement('div'); el.className = 'ev ' + tp + (height * H >= 60 ? ' long' : '');
       el.style.cssText = `top:${top * H}px;height:${Math.max(height * H - 2, 18)}px;left:calc(${left * 100}% + 2px);width:calc(${width * 100}% - 4px)`;
       el.style.setProperty('--c', calColor(ev.calendarId));
-      el.innerHTML = `${height * H > 50 ? `<span class="tag">${typeOf(ev) === 'lavoro' ? 'Lavoro' : typeOf(ev) === 'festivita' ? 'Festività' : 'Personale'}</span>` : ''}<b>${esc(ev.title)}</b><span class="t">${hm(ev.start)}–${hm(ev.end)}${ev.location ? ' · ' + esc(ev.location) : ''}</span>`;
+      el.innerHTML = `${height * H > 50 ? `<span class="tag">${isWork(tp) ? ICONS.work : ICONS.home}${TIPI[tp]}</span>` : ''}<b>${esc(ev.title)}</b><span class="t">${hm(ev.start)}–${hm(ev.end)}${ev.location ? ' · ' + esc(ev.location) : ''}</span>`;
       el.onclick = () => openEvent(ev);
       col.append(el);
     });
@@ -370,6 +382,14 @@ function renderTime(days) {
     grid.append(col);
   });
   scroll.append(grid);
+  if (days.length === 1) {
+    const fb = document.createElement('div'); fb.className = 'filter';
+    [['tutti', 'Tutti'], ['lavoro', 'Lavoro'], ['personale', 'Personale']].forEach(([k, l]) => {
+      const b = document.createElement('button'); b.textContent = l; b.className = state.filter === k ? 'on' : '';
+      b.onclick = () => { state.filter = k; render(); }; fb.append(b);
+    });
+    wrap.append(fb);
+  }
   wrap.append(head, adRow, scroll);
   requestAnimationFrame(() => {
     if (state.keepScroll != null) { scroll.scrollTop = state.keepScroll; return; }
@@ -444,7 +464,7 @@ function openEvent(ev, startAt) {
     const firstVisible = state.calendars.find(c => c.writable && !state.hidden.has(c.id));
     if (firstVisible) sel.value = firstVisible.id;
   }
-  const setTipo = t => { f.querySelector(`input[name=tipo][value="${t === 'lavoro' ? 'lavoro' : 'personale'}"]`).checked = true; };
+  const setTipo = t => { f.querySelector(`input[name=tipo][value="${TIPI[t] && t !== 'festivita' ? t : 'personale'}"]`).checked = true; };
   setTipo(ev ? typeOf(ev) : calType(sel.value));
   sel.onchange = () => { if (!ev || !ev.tipo) setTipo(calType(sel.value)); };
   f.allDay.checked = allDay;
@@ -517,7 +537,7 @@ function renderCalList() {
     const l = document.createElement('label');
     l.innerHTML = `<input type="checkbox" ${state.hidden.has(c.id) ? '' : 'checked'}><span class="swatch" style="--c:${calColor(c.id)}"></span>${esc(c.summary)}${c.writable ? '' : ' <span class="muted">(sola lettura)</span>'}`;
     const sel = document.createElement('select');
-    sel.innerHTML = '<option value="personale">Personale</option><option value="lavoro">Lavoro</option><option value="festivita">Festività</option>';
+    sel.innerHTML = Object.entries(TIPI).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
     sel.value = calType(c.id);
     sel.onchange = () => { const m = calTypes(); m[c.id] = sel.value; localStorage.setItem(LS.calTypes, JSON.stringify(m)); render(); };
     row.append(l, sel);
