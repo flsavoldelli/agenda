@@ -333,6 +333,7 @@ async function load() {
     if (seq !== state.loadSeq) return;
     state.events = evs.sort((x, y) => x.start - y.start);
     state.lastSync = new Date();
+    if (!state.sideBooted) { state.sideBooted = true; refreshSide(); }
   } catch (e) {
     toast(e.message || String(e));
   } finally {
@@ -370,36 +371,140 @@ function render() {
 
 /* ---------------- Pannello laterale: mini mese + calendari ---------------- */
 let miniMonth = null; // mese mostrato nel mini calendario (se diverso da quello corrente)
+const isoWeek = d => {
+  const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  const day = t.getUTCDay() || 7; t.setUTCDate(t.getUTCDate() + 4 - day);
+  return Math.ceil(((t - Date.UTC(t.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7);
+};
+
+/* ---- Meteo Genova (Open-Meteo, gratuito, senza chiave) ---- */
+const WX = { data: null, at: 0 };
+const WX_ICONS = {
+  sun: '<circle cx="12" cy="12" r="4.5"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/>',
+  part: '<circle cx="9" cy="9" r="3.5"/><path d="M9 2.5v1.5M2.5 9H4M4.4 4.4l1.1 1.1M13.6 4.4l-1.1 1.1"/><path d="M8 19h9.5a3.5 3.5 0 0 0 0-7 5 5 0 0 0-9.6 1.2A3 3 0 0 0 8 19z"/>',
+  cloud: '<path d="M6.5 18.5h11a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.7 1.4A3.4 3.4 0 0 0 6.5 18.5z"/>',
+  fog: '<path d="M6.5 13.5h11a4 4 0 0 0-1-7.9 5.5 5.5 0 0 0-10 1.6A3 3 0 0 0 6.5 13.5zM4 17h16M6 20.5h12"/>',
+  rain: '<path d="M6.5 14.5h11a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.7 1.4A3.4 3.4 0 0 0 6.5 14.5z"/><path d="M8 17.5l-1 3M12 17.5l-1 3M16 17.5l-1 3"/>',
+  snow: '<path d="M6.5 14.5h11a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.7 1.4A3.4 3.4 0 0 0 6.5 14.5z"/><path d="M8 18v.01M12 19.5v.01M16 18v.01M10 21.5v.01M14 21.5v.01"/>',
+  storm: '<path d="M6.5 14.5h11a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.7 1.4A3.4 3.4 0 0 0 6.5 14.5z"/><path d="M12.5 15.5l-2 3.5h3l-2 3.5"/>',
+};
+const wxKind = c => c === 0 ? 'sun' : c <= 2 ? 'part' : c === 3 ? 'cloud' : c <= 48 ? 'fog' : (c >= 71 && c <= 77) || c === 85 || c === 86 ? 'snow' : c >= 95 ? 'storm' : 'rain';
+const WX_NAMES = { sun: 'Sereno', part: 'Poco nuvoloso', cloud: 'Nuvoloso', fog: 'Nebbia', rain: 'Pioggia', snow: 'Neve', storm: 'Temporale' };
+const wxSvg = (k, size = 14) => `<svg class="wx" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="${WX_NAMES[k]}"><title>${WX_NAMES[k]}</title>${WX_ICONS[k]}</svg>`;
+function wxFor(d) {
+  if (!WX.data) return null;
+  const i = WX.data.daily.time.indexOf(ymd(d));
+  if (i < 0) return null;
+  const k = wxKind(WX.data.daily.weather_code[i]);
+  return { k, max: Math.round(WX.data.daily.temperature_2m_max[i]), min: Math.round(WX.data.daily.temperature_2m_min[i]), rain: WX.data.daily.precipitation_probability_max?.[i] };
+}
+async function loadWeather() {
+  if (WX.data && Date.now() - WX.at < 3 * 36e5) return;
+  try {
+    const cached = JSON.parse(localStorage.getItem('agenda.wx') || 'null');
+    if (cached && Date.now() - cached.at < 3 * 36e5) { Object.assign(WX, cached); return; }
+    const r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=44.41&longitude=8.93&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Europe%2FRome&forecast_days=7');
+    if (!r.ok) return;
+    WX.data = await r.json(); WX.at = Date.now();
+    localStorage.setItem('agenda.wx', JSON.stringify(WX));
+  } catch { /* offline: niente meteo */ }
+}
+
+/* ---- Impegni per il pannello (da inizio settimana a +60 giorni) ---- */
+const SIDE = { events: [], at: 0 };
+async function loadSideEvents(force) {
+  if (!force && Date.now() - SIDE.at < 5 * 60000) return;
+  try {
+    const a = startOfWeek(new Date()), b = addDays(new Date(), 60);
+    SIDE.events = (await state.backend.listEvents(a, b, visibleCalIds())).sort((x, y) => x.start - y.start);
+    SIDE.at = Date.now();
+  } catch { /* */ }
+}
+async function refreshSide(force) {
+  if (!$('#side') || getComputedStyle($('#side')).display === 'none') return;
+  await Promise.all([loadWeather(), loadSideEvents(force)]);
+  renderSide(); render();
+}
+
 function renderSide() {
   if (!$('#side') || getComputedStyle($('#side')).display === 'none') return;
   const ref = miniMonth || new Date(state.date.getFullYear(), state.date.getMonth(), 1);
   $('#miniTitle').textContent = fmt(ref, { month: 'long', year: 'numeric' });
   const g = $('#miniGrid'); g.innerHTML = '';
-  ['L', 'M', 'M', 'G', 'V', 'S', 'D'].forEach(n => g.insertAdjacentHTML('beforeend', `<span class="dw">${n}</span>`));
+  ['', 'L', 'M', 'M', 'G', 'V', 'S', 'D'].forEach(n => g.insertAdjacentHTML('beforeend', `<span class="dw">${n}</span>`));
   const s = startOfWeek(ref), today = new Date();
   const [ra, rb] = range();
-  const busy = new Set(state.events.map(e => ymd(e.start)));
+  const busy = new Set([...state.events, ...SIDE.events].map(e => ymd(e.start)));
   for (let i = 0; i < 42; i++) {
     const d = addDays(s, i);
+    if (i % 7 === 0) {
+      const wk = document.createElement('span'); wk.className = 'wkn'; wk.textContent = isoWeek(d);
+      wk.title = 'Settimana ' + isoWeek(d); g.append(wk);
+    }
     const b = document.createElement('button');
-    b.textContent = d.getDate();
+    const w = wxFor(d);
+    b.innerHTML = `<span class="n">${d.getDate()}</span>${w ? wxSvg(w.k, 13) : ''}`;
     b.className = [d.getMonth() !== ref.getMonth() ? 'out' : '', sameDay(d, today) ? 'today' : '',
-      state.view !== 'month' && d >= ra && d < rb ? 'sel' : '', busy.has(ymd(d)) ? 'has' : ''].join(' ');
-    b.setAttribute('aria-label', fmt(d, { weekday: 'long', day: 'numeric', month: 'long' }));
+      state.view !== 'month' && d >= ra && d < rb ? 'sel' : '', busy.has(ymd(d)) ? 'has' : '', w ? 'haswx' : ''].join(' ');
+    b.setAttribute('aria-label', fmt(d, { weekday: 'long', day: 'numeric', month: 'long' }) + (w ? ', ' + WX_NAMES[w.k] + ' ' + w.max + '°' : ''));
     b.onclick = () => { state.date = d; miniMonth = null; load(); };
     g.append(b);
   }
-  const box = $('#sideCals'); box.innerHTML = '';
-  state.calendars.forEach(c => {
-    const l = document.createElement('label');
-    const ct = calType(c.id);
-    l.innerHTML = `<input type="checkbox" ${state.hidden.has(c.id) ? '' : 'checked'}>${esc(c.summary)}<small>${ct === 'auto' ? 'auto' : esc(TIPI[ct] || '')}</small>`;
-    l.querySelector('input').onchange = ev => {
-      ev.target.checked ? state.hidden.delete(c.id) : state.hidden.add(c.id);
-      localStorage.setItem(LS.hidden, JSON.stringify([...state.hidden])); load();
-    };
-    box.append(l);
+
+  // Meteo 7 giorni
+  if (WX.data) {
+    $('#sideWeather').hidden = false;
+    $('#wxStrip').innerHTML = WX.data.daily.time.map((t, i) => {
+      const d = parseYmd(t), w = wxFor(d);
+      return `<div class="wxd${sameDay(d, today) ? ' wxnow' : ''}"><span>${i === 0 ? 'Oggi' : fmt(d, { weekday: 'short' }).slice(0, 3)}</span>${wxSvg(w.k, 20)}<b>${w.max}°</b><small>${w.min}°</small></div>`;
+    }).join('');
+  }
+
+  // Oggi
+  const now = new Date();
+  const todays = SIDE.events.filter(e => e.start < addDays(startOfDay(now), 1) && e.end > startOfDay(now));
+  $('#todayLbl').textContent = 'Oggi · ' + fmt(now, { weekday: 'long', day: 'numeric', month: 'long' });
+  const nextEv = SIDE.events.find(e => !e.allDay && e.start > now);
+  const tb = $('#sideToday'); tb.innerHTML = '';
+  if (!todays.length) tb.innerHTML = '<p class="side-empty">Nessun impegno oggi.</p>';
+  todays.forEach(ev => {
+    const tp = typeOf(ev), past = ev.end < now, cur = ev.start <= now && ev.end > now;
+    const el = document.createElement('button');
+    el.className = 'st ' + tp + (past ? ' past' : '') + (cur ? ' cur' : '') + (ev === nextEv ? ' next' : '');
+    el.innerHTML = `<span class="mk"></span><span class="sh">${ev.allDay ? 'giorno' : hm(ev.start)}</span><span class="sx">${esc(ev.title)}</span>`;
+    el.onclick = () => openEvent(ev);
+    tb.append(el);
   });
+  if (nextEv) {
+    const mins = Math.round((nextEv.start - now) / 60000);
+    const when = mins < 60 ? `tra ${mins} min` : sameDay(nextEv.start, now) ? `tra ${Math.floor(mins / 60)} h ${mins % 60} min`
+      : fmt(nextEv.start, { weekday: 'long', day: 'numeric' }) + ' alle ' + hm(nextEv.start);
+    tb.insertAdjacentHTML('beforeend', `<p class="side-next">Prossimo: <b>${esc(nextEv.title)}</b> · ${when}</p>`);
+  }
+
+  // Riepilogo settimana
+  const ws = startOfWeek(now), we = addDays(ws, 7);
+  const wk = SIDE.events.filter(e => !e.allDay && e.start >= ws && e.start < we);
+  const hrs = f => wk.filter(e => f(typeOf(e))).reduce((t, e) => t + (e.end - e.start) / 36e5, 0);
+  const hL = hrs(t => t === 'lavoro'), hC = hrs(t => t === 'clienti'), hP = hrs(t => !isWork(t));
+  const nC = wk.filter(e => typeOf(e) === 'clienti').length, tot = hL + hC + hP || 1;
+  const f1 = n => (Math.round(n * 10) / 10).toString().replace('.', ',');
+  $('#sideWeek').innerHTML = `<div class="wkbar"><i class="b-l" style="width:${hL / tot * 100}%"></i><i class="b-c" style="width:${hC / tot * 100}%"></i><i class="b-p" style="width:${hP / tot * 100}%"></i></div>
+    <div class="wkrow"><span><i class="b-l"></i>Lavoro</span><b>${f1(hL)} h</b></div>
+    <div class="wkrow"><span><i class="b-c"></i>Clienti · ${nC} appunt.</span><b>${f1(hC)} h</b></div>
+    <div class="wkrow"><span><i class="b-p"></i>Privato</span><b>${f1(hP)} h</b></div>
+    <div class="wkfoot">Settimana ${isoWeek(now)} · ${wk.length} impegni</div>`;
+
+  // Prossima partita della Samp
+  const samp = SIDE.events.find(e => /\bsamp(doria)?\b/i.test(e.title) && e.end > now);
+  $('#sideSampBox').hidden = !samp;
+  if (samp) {
+    const days = Math.round((startOfDay(samp.start) - startOfDay(now)) / 864e5);
+    const w = wxFor(samp.start);
+    $('#sideSamp').innerHTML = `<b>${esc(samp.title)}</b><span>${fmt(samp.start, { weekday: 'long', day: 'numeric', month: 'long' })}${samp.allDay ? '' : ' · ' + hm(samp.start)}</span><span class="cd">${days === 0 ? 'oggi' : days === 1 ? 'domani' : 'tra ' + days + ' giorni'}${w ? ' · ' + wxSvg(w.k, 13) + ' ' + w.max + '°' : ''}</span>`;
+    $('#sideSamp').onclick = () => openEvent(samp);
+  }
+
   $('#sideSyncText').textContent = state.backend === Google
     ? 'Sincronizzato con Google · ' + hm(state.lastSync || new Date()) : 'Dati demo su questo dispositivo';
 }
@@ -420,7 +525,8 @@ function renderList() {
     const row = document.createElement('section');
     row.className = 'lday' + (i % 2 ? ' alt' : '') + (sameDay(d, today) ? ' today' : '') + (isWeekend(d) ? ' we' : '');
     const evs = eventsOn(d).sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start));
-    row.innerHTML = `<div class="ldate"><span class="lbl">${fmt(d, { weekday: 'short' })}</span><b>${d.getDate()}</b>${d.getDate() === 1 || i === 0 ? `<span class="lm">${fmt(d, { month: 'short' })}</span>` : ''}</div>`;
+    const w = wxFor(d);
+    row.innerHTML = `<div class="ldate"><span class="lbl">${fmt(d, { weekday: 'short' })}</span><b>${d.getDate()}</b>${d.getDate() === 1 || i === 0 ? `<span class="lm">${fmt(d, { month: 'short' })}</span>` : ''}${w ? `<span class="lwx">${wxSvg(w.k, 16)}${w.max}°</span>` : ''}</div>`;
     const list = document.createElement('div'); list.className = 'levs';
     if (!evs.length) list.innerHTML = '<div class="lempty">Nessun impegno</div>';
     evs.forEach(ev => {
@@ -472,7 +578,7 @@ function renderTime(days) {
   const today = new Date();
 
   const head = document.createElement('div'); head.className = 'thead';
-  head.innerHTML = '<div></div>' + days.map(d => `<div class="dh${sameDay(d, today) ? ' today' : ''}" data-d="${ymd(d)}"><div class="wd">${fmt(d, { weekday: 'short' })}</div><div class="dn">${d.getDate()}</div></div>`).join('');
+  head.innerHTML = '<div></div>' + days.map(d => `<div class="dh${sameDay(d, today) ? ' today' : ''}" data-d="${ymd(d)}"><div class="wd">${fmt(d, { weekday: 'short' })}</div><div class="dn">${d.getDate()}</div>${wxFor(d) ? `<div class="hwx">${wxSvg(wxFor(d).k, 14)} ${wxFor(d).max}°</div>` : ''}</div>`).join('');
   head.querySelectorAll('.dh').forEach(h => h.onclick = () => { state.date = parseYmd(h.dataset.d); setView('day'); });
 
   const adRow = document.createElement('div'); adRow.className = 'allday-row';
@@ -657,7 +763,7 @@ async function save(e) {
     $('#eventDlg').close();
     toast(editing ? 'Impegno aggiornato' : 'Impegno creato');
     state.date = startOfDay(parsed.data.start);
-    await load();
+    await load(); refreshSide(true);
   } catch (err) { showFormError(err.message); }
   finally { btn.disabled = false; }
 }
@@ -667,7 +773,7 @@ async function del() {
   if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tocca di nuovo per eliminare'; return; }
   try {
     await state.backend.remove(editing);
-    $('#eventDlg').close(); toast('Impegno eliminato'); await load();
+    $('#eventDlg').close(); toast('Impegno eliminato'); await load(); refreshSide(true);
   } catch (err) { showFormError(err.message); }
 }
 
@@ -740,7 +846,7 @@ function bind() {
   $('#prevBtn').onclick = () => move(-1);
   $('#nextBtn').onclick = () => move(1);
   $('#todayBtn').onclick = () => { state.date = startOfDay(new Date()); load(); };
-  $('#syncBtn').onclick = () => { state.calendars = []; load().then(() => toast('Aggiornato')); };
+  $('#syncBtn').onclick = () => { state.calendars = []; load().then(() => refreshSide(true)).then(() => toast('Aggiornato')); };
   $('#fab').onclick = () => openEvent(null);
   $('#miniPrev').onclick = () => { const r = miniMonth || new Date(state.date.getFullYear(), state.date.getMonth(), 1); miniMonth = new Date(r.getFullYear(), r.getMonth() - 1, 1); renderSide(); };
   $('#miniNext').onclick = () => { const r = miniMonth || new Date(state.date.getFullYear(), state.date.getMonth(), 1); miniMonth = new Date(r.getFullYear(), r.getMonth() + 1, 1); renderSide(); };
@@ -785,7 +891,7 @@ function bind() {
     else if (k === 'n' || k === 'c') { e.preventDefault(); openEvent(null); }
   });
   // ricarica quando l'app torna in primo piano
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(); refreshSide(); } });
   // aggiorna la linea "adesso" ogni minuto
   setInterval(() => { if (!document.querySelector('dialog[open]')) render(); }, 60000);
 }

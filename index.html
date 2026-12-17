@@ -25,9 +25,21 @@
       </div>
       <div id="miniGrid" class="mini-grid"></div>
     </div>
-    <div class="side-cals">
-      <span class="lbl">Calendari Google</span>
-      <div id="sideCals"></div>
+    <div class="side-block" id="sideWeather" hidden>
+      <span class="lbl">Meteo Genova</span>
+      <div id="wxStrip" class="wx-strip"></div>
+    </div>
+    <div class="side-block">
+      <span class="lbl" id="todayLbl">Oggi</span>
+      <div id="sideToday" class="side-today"></div>
+    </div>
+    <div class="side-block">
+      <span class="lbl">Questa settimana</span>
+      <div id="sideWeek" class="side-week"></div>
+    </div>
+    <div class="side-block" id="sideSampBox" hidden>
+      <span class="lbl">Prossima Samp</span>
+      <div id="sideSamp" class="side-samp"></div>
     </div>
     <div id="sideSync" class="side-sync"><span class="dot"></span><span id="sideSyncText">Dati demo</span></div>
   </aside>
