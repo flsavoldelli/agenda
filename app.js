@@ -317,6 +317,7 @@ const visibleCalIds = () => state.calendars.filter(c => !state.hidden.has(c.id))
 function range() {
   if (state.view === 'day') return [state.date, addDays(state.date, 1)];
   if (state.view === 'week') { const s = startOfWeek(state.date); return [s, addDays(s, 7)]; }
+  if (state.view === 'list') { const s = startOfDay(state.date); return [s, addDays(s, 28)]; }
   const first = new Date(state.date.getFullYear(), state.date.getMonth(), 1);
   const s = startOfWeek(first);
   return [s, addDays(s, 42)];
@@ -346,7 +347,10 @@ function render() {
   const d = state.date;
   if (state.view === 'day') $('#period').textContent = fmt(d, { weekday: 'short', day: 'numeric', month: 'long' });
   else if (state.view === 'month') $('#period').textContent = fmt(d, { month: 'long', year: 'numeric' });
-  else {
+  else if (state.view === 'list') {
+    const e = addDays(d, 27);
+    $('#period').textContent = `${d.getDate()} ${fmt(d, { month: 'short' })} – ${e.getDate()} ${fmt(e, { month: 'short', year: 'numeric' })}`;
+  } else {
     const s = startOfWeek(d), e = addDays(s, 6);
     $('#period').textContent = s.getMonth() === e.getMonth()
       ? `${s.getDate()}–${e.getDate()} ${fmt(e, { month: 'long', year: 'numeric' })}`
@@ -358,6 +362,7 @@ function render() {
   main.dataset.key = state.view + ymd(state.date);
   main.innerHTML = '';
   if (state.view === 'month') main.append(renderMonth());
+  else if (state.view === 'list') main.append(renderList());
   else main.append(renderTime(state.view === 'day' ? [d] : [...Array(7)].map((_, i) => addDays(startOfWeek(d), i))));
   renderBanner();
   renderSide();
@@ -404,6 +409,31 @@ function eventsOn(day) {
   const f = state.view === 'day' ? state.filter : 'tutti';
   return state.events.filter(ev => ev.start < e && ev.end > s &&
     (f === 'tutti' || (f === 'lavoro') === isWork(typeOf(ev))));
+}
+
+// Vista verticale: un giorno per fascia, sfondi alterni
+function renderList() {
+  const wrap = document.createElement('div'); wrap.className = 'list';
+  const today = new Date();
+  for (let i = 0; i < 28; i++) {
+    const d = addDays(state.date, i);
+    const row = document.createElement('section');
+    row.className = 'lday' + (i % 2 ? ' alt' : '') + (sameDay(d, today) ? ' today' : '') + (isWeekend(d) ? ' we' : '');
+    const evs = eventsOn(d).sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start));
+    row.innerHTML = `<div class="ldate"><span class="lbl">${fmt(d, { weekday: 'short' })}</span><b>${d.getDate()}</b>${d.getDate() === 1 || i === 0 ? `<span class="lm">${fmt(d, { month: 'short' })}</span>` : ''}</div>`;
+    const list = document.createElement('div'); list.className = 'levs';
+    if (!evs.length) list.innerHTML = '<div class="lempty">Nessun impegno</div>';
+    evs.forEach(ev => {
+      const tp = typeOf(ev);
+      const el = document.createElement('button'); el.className = 'lev ' + tp;
+      el.innerHTML = `<span class="lbar"></span><span class="ltx"><span class="lt">${esc(ev.title)}</span><span class="lh">${ev.allDay ? 'Tutto il giorno' : hm(ev.start) + ' – ' + hm(ev.end)}${ev.location ? ' · ' + esc(ev.location.split('\n')[0]) : ''}</span></span><span class="ltag">${isWork(tp) ? ICONS.work : ICONS.home}${TIPI[tp]}</span>`;
+      el.onclick = () => openEvent(ev);
+      list.append(el);
+    });
+    row.onclick = e => { if (e.target === row || e.target.classList.contains('lempty') || e.target.closest('.ldate')) { const s = new Date(d); s.setHours(9, 0, 0, 0); openEvent(null, s); } };
+    row.append(list); wrap.append(row);
+  }
+  return wrap;
 }
 
 function renderMonth() {
