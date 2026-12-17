@@ -21,7 +21,7 @@ const SCOPES = 'https://www.googleapis.com/auth/calendar.events https://www.goog
 const API = 'https://www.googleapis.com/calendar/v3';
 const LS = {
   clientId: 'agenda.clientId', mode: 'agenda.mode', view: 'agenda.view',
-  hidden: 'agenda.hiddenCals', calTypes: 'agenda.calTypes', demo: 'agenda.demoEvents', token: 'agenda.token', resume: 'agenda.resume',
+  hidden: 'agenda.hiddenCals', calTypes: 'agenda.calTypes', rules: 'agenda.rules', demo: 'agenda.demoEvents', token: 'agenda.token', resume: 'agenda.resume',
 };
 
 /* ---------------- Date ---------------- */
@@ -213,7 +213,7 @@ function fromGoogle(e, calId) {
 function toGoogle(d) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const base = { summary: d.title, location: d.location || '', description: d.description || '',
-    extendedProperties: { private: { agendaTipo: d.tipo } } };
+    extendedProperties: { private: { agendaTipo: d.tipo || '' } } };
   if (d.allDay) return { ...base, start: { date: ymd(d.start) }, end: { date: ymd(d.end) } };
   return { ...base, start: { dateTime: d.start.toISOString(), timeZone: tz }, end: { dateTime: d.end.toISOString(), timeZone: tz } };
 }
@@ -234,13 +234,84 @@ const calTypes = () => JSON.parse(localStorage.getItem(LS.calTypes) || '{}');
 function calType(id) {
   const t = calTypes()[id]; if (t) return t;
   const c = state.calendars.find(x => x.id === id) || {};
+  if (c.primary) return 'auto';
   if (/#holiday@|holiday|festivit/i.test(id + ' ' + (c.summary || ''))) return 'festivita';
   if (/client/i.test(c.summary || '')) return 'clienti';
   if (/lavor|work|uffic|banca/i.test(c.summary || '')) return 'lavoro';
   if (/viagg|camper|travel|trip/i.test(c.summary || '')) return 'viaggi';
   return 'personale';
 }
-const typeOf = ev => ev.tipo || calType(ev.calendarId);
+const typeOf = ev => {
+  if (ev.tipo) return ev.tipo; // scelto a mano: vince sempre
+  const ct = calType(ev.calendarId);
+  return ct === 'auto' ? autoType(ev) : ct;
+};
+
+/* ---------------- Regole automatiche lavoro / privato ----------------
+ * Ordine: nome cliente → Clienti; parola privata → Privato; parola di lavoro → Lavoro;
+ * altrimenti, se cade in orario d'ufficio (lun-ven) → Lavoro, se no → Privato.
+ * Le regole sono salvate dentro Google Calendar (un evento nascosto del 1/1/2000),
+ * così valgono uguali su iPhone e Mac. Nel codice ci sono solo parole generiche.
+ */
+const Rules = {
+  data: null, eventId: null,
+  defaults: () => ({
+    clienti: [],
+    lavoro: ['cliente', 'clienti', 'portafoglio', 'mifid', 'fido', 'conto', 'conti', 'deposito', 'bonifico', 'successione',
+      'audit', 'contratto', 'ramo i', 'estinzione', 'erogazione', 'finanziamento', 'pratica', 'modulistica', 'moduli', 'firme',
+      'revoca', 'deroga', 'accrediti', 'prelievi', 'operazione', 'switch', 'tassazione', 'istruttoria', 'ufficio', 'filiale',
+      'banca', 'riunione', 'call', 'comitato', 'report', 'avv', 'avvocato', 'commercialista', 'notaio'],
+    privato: ['samp', 'sampdoria', 'stadio', 'tv', 'partita', 'cena', 'pranzo', 'aperitivo', 'camper', 'rimessaggio', 'caravan',
+      'camping', 'scuola', 'ripetizioni', 'caldaia', 'casa', 'pulizie', 'spesa', 'pacco', 'pacchi', 'locker', 'toelettatura',
+      'barberia', 'barbiere', 'parrucchiere', 'gas', 'luce', 'bolletta', 'assicurazione', 'scooter', 'tagliando', 'medico',
+      'dentista', 'ospedale', 'visita', 'occhiali', 'palestra', 'ferie', 'anniversario', 'compleanno', 'tecnomat', 'pellets',
+      'reservation', 'vacanza', 'weekend'],
+    orario: { on: true, da: '07:30', a: '19:00' },
+  }),
+  load() {
+    const d = this.defaults();
+    try { Object.assign(d, JSON.parse(localStorage.getItem(LS.rules) || '{}')); } catch { /* */ }
+    this.data = d;
+  },
+  async pull() {
+    if (state.backend !== Google) return;
+    try {
+      const r = await Google.api('/calendars/primary/events?privateExtendedProperty=' + encodeURIComponent('agendaSettings=1') + '&maxResults=5');
+      const ev = r.items && r.items[0];
+      if (!ev) { this.eventId = null; return; }
+      const p = ev.extendedProperties.private; let json = '';
+      for (let i = 0; p['r' + i] != null; i++) json += p['r' + i];
+      this.eventId = ev.id;
+      localStorage.setItem(LS.rules, json); this.load();
+    } catch { /* restano le regole locali */ }
+  },
+  async save(d) {
+    const json = JSON.stringify(d);
+    localStorage.setItem(LS.rules, json); this.load();
+    if (state.backend !== Google) return;
+    const priv = { agendaSettings: '1' };
+    for (let i = 0; i * 900 < json.length; i++) priv['r' + i] = json.slice(i * 900, (i + 1) * 900);
+    const body = { summary: 'Impostazioni app Agenda (non cancellare)', start: { date: '2000-01-01' }, end: { date: '2000-01-02' },
+      transparency: 'transparent', visibility: 'private', extendedProperties: { private: priv } };
+    if (this.eventId) await Google.api(`/calendars/primary/events/${encodeURIComponent(this.eventId)}`, { method: 'PUT', body: JSON.stringify(body) });
+    else this.eventId = (await Google.api('/calendars/primary/events', { method: 'POST', body: JSON.stringify(body) })).id;
+  },
+};
+const norm = t => ' ' + String(t || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim() + ' ';
+const toMin = s => { const [h, m] = String(s || '0:0').split(':').map(Number); return h * 60 + (m || 0); };
+function autoType(ev) {
+  const R = Rules.data || (Rules.load(), Rules.data);
+  const t = norm(ev.title + ' ' + (ev.location || ''));
+  const has = list => (list || []).some(k => { const n = norm(k).trim(); return n && t.includes(' ' + n + ' '); });
+  if (has(R.clienti)) return 'clienti';
+  if (has(R.privato)) return 'personale';
+  if (has(R.lavoro)) return 'lavoro';
+  if (R.orario && R.orario.on && !ev.allDay && ev.start) {
+    const wd = ev.start.getDay(), m = ev.start.getHours() * 60 + ev.start.getMinutes();
+    if (wd >= 1 && wd <= 5 && m >= toMin(R.orario.da) && m < toMin(R.orario.a)) return 'lavoro';
+  }
+  return 'personale';
+}
 const visibleCalIds = () => state.calendars.filter(c => !state.hidden.has(c.id)).map(c => c.id);
 
 function range() {
@@ -255,11 +326,12 @@ async function load() {
   const seq = ++state.loadSeq;
   document.body.classList.add('loading');
   try {
-    if (!state.calendars.length) state.calendars = await state.backend.listCalendars();
+    if (!state.calendars.length) { state.calendars = await state.backend.listCalendars(); await Rules.pull(); }
     const [a, b] = range();
     const evs = await state.backend.listEvents(a, b, visibleCalIds());
     if (seq !== state.loadSeq) return;
     state.events = evs.sort((x, y) => x.start - y.start);
+    state.lastSync = new Date();
   } catch (e) {
     toast(e.message || String(e));
   } finally {
@@ -288,6 +360,43 @@ function render() {
   if (state.view === 'month') main.append(renderMonth());
   else main.append(renderTime(state.view === 'day' ? [d] : [...Array(7)].map((_, i) => addDays(startOfWeek(d), i))));
   renderBanner();
+  renderSide();
+}
+
+/* ---------------- Pannello laterale: mini mese + calendari ---------------- */
+let miniMonth = null; // mese mostrato nel mini calendario (se diverso da quello corrente)
+function renderSide() {
+  if (!$('#side') || getComputedStyle($('#side')).display === 'none') return;
+  const ref = miniMonth || new Date(state.date.getFullYear(), state.date.getMonth(), 1);
+  $('#miniTitle').textContent = fmt(ref, { month: 'long', year: 'numeric' });
+  const g = $('#miniGrid'); g.innerHTML = '';
+  ['L', 'M', 'M', 'G', 'V', 'S', 'D'].forEach(n => g.insertAdjacentHTML('beforeend', `<span class="dw">${n}</span>`));
+  const s = startOfWeek(ref), today = new Date();
+  const [ra, rb] = range();
+  const busy = new Set(state.events.map(e => ymd(e.start)));
+  for (let i = 0; i < 42; i++) {
+    const d = addDays(s, i);
+    const b = document.createElement('button');
+    b.textContent = d.getDate();
+    b.className = [d.getMonth() !== ref.getMonth() ? 'out' : '', sameDay(d, today) ? 'today' : '',
+      state.view !== 'month' && d >= ra && d < rb ? 'sel' : '', busy.has(ymd(d)) ? 'has' : ''].join(' ');
+    b.setAttribute('aria-label', fmt(d, { weekday: 'long', day: 'numeric', month: 'long' }));
+    b.onclick = () => { state.date = d; miniMonth = null; load(); };
+    g.append(b);
+  }
+  const box = $('#sideCals'); box.innerHTML = '';
+  state.calendars.forEach(c => {
+    const l = document.createElement('label');
+    const ct = calType(c.id);
+    l.innerHTML = `<input type="checkbox" ${state.hidden.has(c.id) ? '' : 'checked'}>${esc(c.summary)}<small>${ct === 'auto' ? 'auto' : esc(TIPI[ct] || '')}</small>`;
+    l.querySelector('input').onchange = ev => {
+      ev.target.checked ? state.hidden.delete(c.id) : state.hidden.add(c.id);
+      localStorage.setItem(LS.hidden, JSON.stringify([...state.hidden])); load();
+    };
+    box.append(l);
+  });
+  $('#sideSyncText').textContent = state.backend === Google
+    ? 'Sincronizzato con Google · ' + hm(state.lastSync || new Date()) : 'Dati demo su questo dispositivo';
 }
 
 function eventsOn(day) {
@@ -465,14 +574,21 @@ function openEvent(ev, startAt) {
     if (firstVisible) sel.value = firstVisible.id;
   }
   const setTipo = t => { f.querySelector(`input[name=tipo][value="${TIPI[t] && t !== 'festivita' ? t : 'personale'}"]`).checked = true; };
-  setTipo(ev ? typeOf(ev) : calType(sel.value));
-  sel.onchange = () => { if (!ev || !ev.tipo) setTipo(calType(sel.value)); };
+  tipoTouched = false;
+  const refreshAuto = () => {
+    if (tipoTouched || (ev && ev.tipo)) return;
+    try { setTipo(typeOf({ ...readForm().data, tipo: null, calendarId: sel.value })); }
+    catch { setTipo(typeOf({ title: f.title.value, calendarId: sel.value, start: s, allDay: false })); }
+    $('#tipoHint').textContent = 'Tipo scelto in automatico: cambialo solo se è un\'eccezione.';
+  };
+  autoRefresh = refreshAuto;
   f.allDay.checked = allDay;
   f.startDate.value = ymd(s);
   f.endDate.value = ymd(allDay ? addDays(e, -1) : e); // per Google la fine "tutto il giorno" è esclusiva
   f.startTime.value = allDay ? '09:00' : hm(s);
   f.endTime.value = allDay ? '10:00' : hm(e);
   syncAllDay();
+  if (ev && ev.tipo) { setTipo(ev.tipo); $('#tipoHint').textContent = 'Tipo scelto a mano.'; } else refreshAuto();
   if (ev && ev.recurring) showFormError('Evento ricorrente: le modifiche valgono solo per questa occorrenza.', true);
   $('#eventDlg').showModal();
   if (!ev) setTimeout(() => f.title.focus(), 50);
@@ -481,6 +597,10 @@ const roundUp = d => { const x = new Date(d); x.setMinutes(Math.ceil(x.getMinute
 function syncAllDay() { $('.grid2').classList.toggle('allday', $('#eventForm').allDay.checked); }
 function showFormError(msg, info) { const p = $('#formError'); p.textContent = msg; p.hidden = false; p.style.opacity = info ? .85 : 1; }
 
+function autoTypeFor(parsed) {
+  const ct = calType(parsed.calId);
+  return ct === 'auto' ? autoType(parsed.data) : ct;
+}
 function readForm() {
   const f = $('#eventForm');
   const allDay = f.allDay.checked;
@@ -488,14 +608,18 @@ function readForm() {
   if (allDay) { start = parseYmd(f.startDate.value); end = addDays(parseYmd(f.endDate.value), 1); }
   else { start = at(f.startDate.value, f.startTime.value); end = at(f.endDate.value, f.endTime.value); }
   if (end <= start) throw new Error('La fine deve essere dopo l\'inizio.');
-  const tipo = (f.querySelector('input[name=tipo]:checked') || {}).value || 'personale';
+  let tipo = (f.querySelector('input[name=tipo]:checked') || {}).value || 'personale';
+  if (!tipoTouched) tipo = editing ? editing.tipo || null : null; // nessuna scelta manuale: resta automatico
   return { calId: f.calendarId.value, data: { title: f.title.value.trim(), allDay, tipo, start, end, location: f.location.value.trim(), description: f.description.value.trim() } };
 }
 
+let tipoTouched = false, autoRefresh = () => {};
 async function save(e) {
   e.preventDefault();
   let parsed;
   try { parsed = readForm(); } catch (err) { return showFormError(err.message); }
+  // se la scelta manuale coincide con quella automatica, non serve salvarla
+  if (parsed.data.tipo && autoTypeFor(parsed) === parsed.data.tipo) parsed.data.tipo = null;
   const btn = $('#saveBtn'); btn.disabled = true;
   try {
     if (editing) await state.backend.update(editing, parsed.calId, parsed.data);
@@ -528,6 +652,7 @@ function openSettings() {
   $('#demoBtn').hidden = !google ? false : true;
   $('#demoBtn').textContent = 'Ripristina dati demo';
   renderCalList();
+  fillRules();
   $('#settingsDlg').showModal();
 }
 function renderCalList() {
@@ -537,7 +662,7 @@ function renderCalList() {
     const l = document.createElement('label');
     l.innerHTML = `<input type="checkbox" ${state.hidden.has(c.id) ? '' : 'checked'}><span class="swatch" style="--c:${calColor(c.id)}"></span>${esc(c.summary)}${c.writable ? '' : ' <span class="muted">(sola lettura)</span>'}`;
     const sel = document.createElement('select');
-    sel.innerHTML = Object.entries(TIPI).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+    sel.innerHTML = [['auto', 'Automatico'], ...Object.entries(TIPI)].map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
     sel.value = calType(c.id);
     sel.onchange = () => { const m = calTypes(); m[c.id] = sel.value; localStorage.setItem(LS.calTypes, JSON.stringify(m)); render(); };
     row.append(l, sel);
@@ -548,6 +673,26 @@ function renderCalList() {
     };
     box.append(row);
   });
+}
+
+const listToText = l => (l || []).join(', ');
+const textToList = t => t.split(/[,;\n]+/).map(x => x.trim()).filter(Boolean);
+function fillRules() {
+  Rules.load(); const R = Rules.data;
+  $('#rClienti').value = listToText(R.clienti);
+  $('#rPrivato').value = listToText(R.privato);
+  $('#rLavoro').value = listToText(R.lavoro);
+  $('#rOrarioOn').checked = R.orario.on; $('#rDa').value = R.orario.da; $('#rA').value = R.orario.a;
+}
+async function saveRules() {
+  const d = {
+    clienti: textToList($('#rClienti').value), privato: textToList($('#rPrivato').value), lavoro: textToList($('#rLavoro').value),
+    orario: { on: $('#rOrarioOn').checked, da: $('#rDa').value || '07:30', a: $('#rA').value || '19:00' },
+  };
+  const b = $('#saveRulesBtn'); b.disabled = true;
+  try { await Rules.save(d); toast(state.backend === Google ? 'Regole salvate (valgono su tutti i dispositivi)' : 'Regole salvate'); render(); }
+  catch (err) { toast(err.message); }
+  finally { b.disabled = false; }
 }
 
 /* ---------------- Varie ---------------- */
@@ -567,9 +712,18 @@ function bind() {
   $('#todayBtn').onclick = () => { state.date = startOfDay(new Date()); load(); };
   $('#syncBtn').onclick = () => { state.calendars = []; load().then(() => toast('Aggiornato')); };
   $('#fab').onclick = () => openEvent(null);
+  $('#miniPrev').onclick = () => { const r = miniMonth || new Date(state.date.getFullYear(), state.date.getMonth(), 1); miniMonth = new Date(r.getFullYear(), r.getMonth() - 1, 1); renderSide(); };
+  $('#miniNext').onclick = () => { const r = miniMonth || new Date(state.date.getFullYear(), state.date.getMonth(), 1); miniMonth = new Date(r.getFullYear(), r.getMonth() + 1, 1); renderSide(); };
+  addEventListener('resize', () => renderSide());
   $('#settingsBtn').onclick = openSettings;
   $('#eventForm').onsubmit = save;
-  $('#eventForm').allDay.onchange = syncAllDay;
+  $('#eventForm').allDay.onchange = () => { syncAllDay(); autoRefresh(); };
+  $$('#eventForm input[name=tipo]').forEach(r => r.onchange = () => { tipoTouched = true; $('#tipoHint').textContent = 'Tipo scelto a mano.'; });
+  ['title', 'location', 'startDate', 'startTime', 'endDate', 'endTime'].forEach(n => $('#eventForm')[n].addEventListener('input', () => autoRefresh()));
+  $('#eventForm').calendarId.addEventListener('change', () => autoRefresh());
+  $('#saveRulesBtn').onclick = saveRules;
+  $('#resetRulesBtn').onclick = () => { const c = Rules.data.clienti; Rules.data = { ...Rules.defaults(), clienti: c }; const R = Rules.data;
+    $('#rPrivato').value = listToText(R.privato); $('#rLavoro').value = listToText(R.lavoro); toast('Parole ripristinate: premi Salva per confermare'); };
   $('#eventForm').startDate.onchange = e => { const f = $('#eventForm'); if (f.endDate.value < e.target.value) f.endDate.value = e.target.value; };
   $('#cancelBtn').onclick = () => $('#eventDlg').close();
   $('#deleteBtn').onclick = del;
@@ -607,6 +761,7 @@ function bind() {
 }
 
 function init() {
+  Rules.load();
   bind();
   const r = Google.handleRedirect();
   if (r && r.error) toast(r.error);

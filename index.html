@@ -15,6 +15,23 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <aside id="side" class="side" aria-label="Pannello laterale">
+    <div class="side-who"><span class="lbl">Agenda di</span><strong>Fede</strong></div>
+    <div class="side-mini">
+      <div class="mini-head">
+        <button id="miniPrev" class="mini-nav" aria-label="Mese precedente">&#8249;</button>
+        <span id="miniTitle" class="lbl"></span>
+        <button id="miniNext" class="mini-nav" aria-label="Mese successivo">&#8250;</button>
+      </div>
+      <div id="miniGrid" class="mini-grid"></div>
+    </div>
+    <div class="side-cals">
+      <span class="lbl">Calendari Google</span>
+      <div id="sideCals"></div>
+    </div>
+    <div id="sideSync" class="side-sync"><span class="dot"></span><span id="sideSyncText">Dati demo</span></div>
+  </aside>
+  <div class="content">
   <header class="topbar">
     <div class="row1">
       <div class="brand">
@@ -43,6 +60,7 @@
 
   <div id="banner" class="banner" hidden></div>
   <main id="main"></main>
+  </div>
   <button id="fab" class="fab" aria-label="Nuovo impegno">+</button>
 
   <!-- Modulo evento -->
@@ -61,6 +79,7 @@
         <label class="k-personale"><input type="radio" name="tipo" value="personale"> Privato</label>
         <label class="k-viaggi"><input type="radio" name="tipo" value="viaggi"> Viaggi</label>
       </div>
+      <p id="tipoHint" class="muted hint"></p>
       <label class="check"><input type="checkbox" name="allDay"> Tutto il giorno</label>
       <div class="grid2">
         <label>Inizio <input type="date" name="startDate" required></label>
@@ -105,6 +124,29 @@
           <span><i style="background:#D4EEF0;border:1px solid #6FB3BC;border-radius:6px"></i>Viaggi</span>
         </div>
         <div id="calList" class="cal-list"></div>
+      </section>
+      <section>
+        <h3>Lavoro o privato: regole automatiche</h3>
+        <p class="muted">L'app decide da sola in quest'ordine: nome di un cliente → Clienti; parola privata → Privato; parola di lavoro → Lavoro; altrimenti conta l'orario. Separa le voci con una virgola. Le regole si salvano nel tuo Google Calendar e valgono su tutti i dispositivi.</p>
+        <label>Nomi dei clienti (bastano i cognomi)
+          <textarea id="rClienti" rows="3" placeholder="Rossi, Bianchi, Verdi"></textarea>
+        </label>
+        <label>Parole e nomi privati (famiglia, amici, hobby)
+          <textarea id="rPrivato" rows="3"></textarea>
+        </label>
+        <label>Parole di lavoro
+          <textarea id="rLavoro" rows="3"></textarea>
+        </label>
+        <label class="check"><input type="checkbox" id="rOrarioOn"> Se nessuna parola corrisponde, gli impegni dal lunedì al venerdì in orario d'ufficio sono Lavoro</label>
+        <div class="grid2">
+          <label>Dalle <input type="time" id="rDa" step="900"></label>
+          <label>Alle <input type="time" id="rA" step="900"></label>
+        </div>
+        <div class="dlg-actions">
+          <button type="button" id="resetRulesBtn" class="btn ghost">Ripristina parole base</button>
+          <span class="spacer"></span>
+          <button type="button" id="saveRulesBtn" class="btn primary">Salva regole</button>
+        </div>
       </section>
       <div class="dlg-actions">
         <span class="spacer"></span>
