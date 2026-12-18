@@ -227,6 +227,7 @@ const state = {
   hidden: new Set(JSON.parse(localStorage.getItem(LS.hidden) || '[]')),
   events: [],
   loadSeq: 0,
+  listMode: localStorage.getItem('agenda.listMode') || 'grid',
   filter: 'tutti', // filtro vista giorno: tutti | lavoro | personale
 };
 const calColor = id => { const i = state.calendars.findIndex(c => c.id === id); return PALETTE[(i < 0 ? 0 : i) % PALETTE.length]; };
@@ -518,7 +519,16 @@ function eventsOn(day) {
 
 // Vista verticale: un giorno per fascia, sfondi alterni
 function renderList() {
-  const wrap = document.createElement('div'); wrap.className = 'list';
+  const outer = document.createElement('div'); outer.className = 'tview';
+  const bar = document.createElement('div'); bar.className = 'listbar';
+  [['stack', 'Impilati', '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2" y="2.5" width="12" height="3" rx="1"/><rect x="2" y="7" width="12" height="3" rx="1"/><rect x="2" y="11.5" width="12" height="2.5" rx="1"/></svg>'],
+   ['grid', 'Affiancati', '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="1.5" y="3" width="4" height="10" rx="1"/><rect x="6.5" y="3" width="4" height="10" rx="1"/><rect x="11.5" y="3" width="3" height="10" rx="1"/></svg>']].forEach(([k, l, ic]) => {
+    const b = document.createElement('button'); b.innerHTML = ic + l; b.className = state.listMode === k ? 'on' : '';
+    b.onclick = () => { state.listMode = k; localStorage.setItem('agenda.listMode', k); render(); };
+    bar.append(b);
+  });
+  const wrap = document.createElement('div'); wrap.className = 'list ' + state.listMode;
+  outer.append(bar, wrap);
   const today = new Date();
   for (let i = 0; i < 28; i++) {
     const d = addDays(state.date, i);
@@ -539,7 +549,7 @@ function renderList() {
     row.onclick = e => { if (e.target === row || e.target.classList.contains('lempty') || e.target.closest('.ldate')) { const s = new Date(d); s.setHours(9, 0, 0, 0); openEvent(null, s); } };
     row.append(list); wrap.append(row);
   }
-  return wrap;
+  return outer;
 }
 
 function renderMonth() {
@@ -788,6 +798,7 @@ function openSettings() {
   $('#demoBtn').hidden = !google ? false : true;
   $('#demoBtn').textContent = 'Ripristina dati demo';
   renderCalList();
+  renderThemes();
   fillRules();
   $('#settingsDlg').showModal();
 }
@@ -829,6 +840,32 @@ async function saveRules() {
   try { await Rules.save(d); toast(state.backend === Google ? 'Regole salvate (valgono su tutti i dispositivi)' : 'Regole salvate'); render(); }
   catch (err) { toast(err.message); }
   finally { b.disabled = false; }
+}
+
+const THEMES = [
+  ['navy', 'Navy', ['#12233F', '#1F3A68', '#3F679E', '#DCE6F3', '#F6F3EC']],
+  ['oltremare', 'Oltremare', ['#0F2E66', '#1C4A94', '#3D74C2', '#E0EAF7', '#F3F6FA']],
+  ['ardesia', 'Ardesia', ['#1E2A36', '#34495E', '#587491', '#E1E6EC', '#F2F1EE']],
+  ['polvere', 'Polvere', ['#3B5578', '#2E4A70', '#5C7CA6', '#EAF0F7', '#F7F8FA']],
+  ['samp', 'Blucerchiata', ['#13438F', '#FFFFFF', '#D2232A', '#111111', '#FFFFFF']],
+];
+function applyTheme(t) {
+  document.body.dataset.theme = t === 'navy' ? '' : t;
+  localStorage.setItem('agenda.theme', t);
+  requestAnimationFrame(() => {
+    const m = document.querySelector('meta[name=theme-color]');
+    if (m) m.content = getComputedStyle(document.body).getPropertyValue('--navy').trim();
+  });
+}
+function renderThemes() {
+  const cur = localStorage.getItem('agenda.theme') || 'navy';
+  $('#themes').innerHTML = '';
+  THEMES.forEach(([k, n, cols]) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = k === cur ? 'on' : '';
+    b.innerHTML = `<span class="sw">${cols.map(c => `<i style="background:${c}"></i>`).join('')}</span>${n}`;
+    b.onclick = () => { applyTheme(k); renderThemes(); };
+    $('#themes').append(b);
+  });
 }
 
 /* ---------------- Varie ---------------- */
@@ -897,6 +934,7 @@ function bind() {
 }
 
 function init() {
+  applyTheme(localStorage.getItem('agenda.theme') || 'navy');
   Rules.load();
   bind();
   const r = Google.handleRedirect();
