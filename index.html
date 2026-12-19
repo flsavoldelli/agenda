@@ -9,9 +9,16 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Agenda">
-  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link rel="icon" href="icons/icon-192.png">
-  <link rel="manifest" href="manifest.webmanifest">
+  <link id="appleIcon" rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link id="favIcon" rel="icon" href="icons/icon-192.png">
+  <link id="manifestLink" rel="manifest" href="manifest.webmanifest">
+  <script>
+    // icona scelta nelle impostazioni (letta da Safari quando aggiungi l'app alla Home)
+    (function () { var i = localStorage.getItem('agenda.icon'); if (!i || i === 'classica') return;
+      document.getElementById('appleIcon').href = 'icons/' + i + '-apple.png';
+      document.getElementById('favIcon').href = 'icons/' + i + '-192.png';
+      document.getElementById('manifestLink').href = 'manifest-' + i + '.webmanifest'; })();
+  </script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -52,6 +59,7 @@
       </div>
       <h1 id="period"></h1>
       <div class="actions">
+        <button id="morningBtn" class="icon-btn" title="Riepilogo di oggi" aria-label="Riepilogo di oggi"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 18h16M7 18a5 5 0 0 1 10 0M12 7v2M5.6 10.6l1.4 1.4M18.4 10.6 17 12"/></svg></button>
         <button id="syncBtn" class="icon-btn" title="Aggiorna" aria-label="Aggiorna">&#x21bb;</button>
         <button id="settingsBtn" class="icon-btn" title="Impostazioni" aria-label="Impostazioni">&#9881;</button>
       </div>
@@ -80,6 +88,7 @@
   <dialog id="eventDlg">
     <form id="eventForm" method="dialog">
       <h2 id="eventDlgTitle">Nuovo impegno</h2>
+      <div id="tplRow" class="tpl-row" aria-label="Modelli rapidi"></div>
       <label>Titolo
         <input name="title" required autocomplete="off" placeholder="Es. Revisione portafoglio">
       </label>
@@ -100,11 +109,45 @@
         <label>Fine <input type="date" name="endDate" required></label>
         <label class="time">Ora <input type="time" name="endTime" step="300"></label>
       </div>
-      <label>Luogo <input name="location" autocomplete="off"></label>
+      <label>Luogo
+        <span class="inrow"><input name="location" autocomplete="off"><a id="mapsBtn" class="btn ghost small" target="_blank" rel="noopener" hidden>Portami lì</a></span>
+      </label>
+      <label>Partecipanti (email, separate da virgola)
+        <input name="attendees" autocomplete="off" inputmode="email" placeholder="nome@esempio.it, altro@esempio.it">
+      </label>
+      <label class="check" id="inviteRow" hidden><input type="checkbox" name="sendInvite" checked> Invia l'invito via email ai partecipanti (lo manda Google)</label>
+      <div class="grid2 g2b">
+        <label>Promemoria
+          <select name="reminder">
+            <option value="default">Predefinito di Google</option>
+            <option value="none">Nessuno</option>
+            <option value="10">10 minuti prima</option>
+            <option value="30">30 minuti prima</option>
+            <option value="60">1 ora prima</option>
+            <option value="120">2 ore prima</option>
+            <option value="1440">1 giorno prima</option>
+            <option value="1440,60">1 giorno e 1 ora prima</option>
+          </select>
+        </label>
+        <label>Tempo di viaggio
+          <select name="travel">
+            <option value="auto">Automatico</option>
+            <option value="0">Nessuno</option>
+            <option value="10">10 min</option>
+            <option value="20">20 min</option>
+            <option value="30">30 min</option>
+            <option value="45">45 min</option>
+            <option value="60">1 ora</option>
+          </select>
+        </label>
+      </div>
       <label>Note <textarea name="description" rows="3"></textarea></label>
       <p id="formError" class="form-error" hidden></p>
       <div class="dlg-actions">
         <button type="button" id="deleteBtn" class="btn ghost danger-soft" hidden>Elimina</button>
+        <button type="button" id="waBtn" class="btn ghost" title="Condividi su WhatsApp">WhatsApp</button>
+        <button type="button" id="mailBtn" class="btn ghost" title="Condividi via email">Email</button>
+        <button type="button" id="tplSaveBtn" class="btn ghost" title="Salva questi dati come modello">Salva modello</button>
         <span class="spacer"></span>
         <button type="button" id="cancelBtn" class="btn ghost">Annulla</button>
         <button type="submit" id="saveBtn" class="btn primary">Salva</button>
@@ -131,6 +174,19 @@
         <h3>Aspetto</h3>
         <p class="muted">Scegli la palette: cambia subito e resta salvata su questo dispositivo.</p>
         <div id="themes" class="themes"></div>
+        <h3>Icona dell'app</h3>
+        <p class="muted">Su iPhone, dopo averla cambiata, togli l'app dalla Home e aggiungila di nuovo da Safari (Condividi → Aggiungi alla schermata Home).</p>
+        <div id="iconPick" class="icon-pick"></div>
+      </section>
+      <section>
+        <h3>Tempo di viaggio</h3>
+        <label class="check"><input type="checkbox" id="travelOn"> Mostra un blocco "viaggio" prima degli impegni con un indirizzo</label>
+        <label>Durata predefinita
+          <select id="travelMin"><option value="10">10 min</option><option value="15">15 min</option><option value="20">20 min</option><option value="30">30 min</option><option value="45">45 min</option></select>
+        </label>
+        <h3>Modelli rapidi</h3>
+        <p class="muted">Compaiono in cima al modulo "Nuovo impegno". Per aggiungerne uno, compila un impegno e premi "Salva modello".</p>
+        <div id="tplList" class="tpl-list"></div>
       </section>
       <section>
         <h3>Calendari</h3>
@@ -169,6 +225,17 @@
       <div class="dlg-actions">
         <span class="spacer"></span>
         <button type="button" id="closeSettingsBtn" class="btn ghost">Chiudi</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="morningDlg">
+    <div class="morning">
+      <div id="mornHead" class="morn-head"></div>
+      <div id="mornBody"></div>
+      <div class="dlg-actions">
+        <span class="spacer"></span>
+        <button type="button" id="mornClose" class="btn primary">Buona giornata</button>
       </div>
     </div>
   </dialog>

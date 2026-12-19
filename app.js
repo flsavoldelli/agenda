@@ -12,6 +12,8 @@ const PALETTE = ['#3F679E', '#1F3A68', '#8FA9CF', '#6FB3BC', '#4A90D9', '#12233F
 const TIPI = { lavoro: 'Lavoro', clienti: 'Clienti', personale: 'Privato', viaggi: 'Viaggi', festivita: 'Festività' };
 const isWork = t => t === 'lavoro' || t === 'clienti';
 const ICONS = {
+  car: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 10V8l1.5-3.5h8L13.5 8v2M2.5 10h11v2.5h-11zM4.5 12.5v1M11.5 12.5v1"/><circle cx="5" cy="10.5" r=".6"/><circle cx="11" cy="10.5" r=".6"/></svg>',
+  pin: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 14.5s4.5-4.3 4.5-8a4.5 4.5 0 0 0-9 0c0 3.7 4.5 8 4.5 8z"/><circle cx="8" cy="6.5" r="1.6"/></svg>',
   work: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="1.5" y="4.5" width="13" height="9" rx="1.5"/><path d="M5.5 4.5V3a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v1.5M1.5 8.5h13"/></svg>',
   home: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 7.5 8 2.5l6 5M3.5 6.5V13.5h9V6.5"/><path d="M6.5 13.5v-4h3v4"/></svg>',
 };
@@ -184,7 +186,8 @@ const Google = {
   },
 
   async create(calId, data) {
-    await this.api(`/calendars/${encodeURIComponent(calId)}/events`, { method: 'POST', body: JSON.stringify(toGoogle(data)) });
+    const su = data.sendInvite && data.attendees.length ? 'all' : 'none';
+    await this.api(`/calendars/${encodeURIComponent(calId)}/events?sendUpdates=${su}`, { method: 'POST', body: JSON.stringify(toGoogle(data)) });
   },
   async update(ev, calId, data) {
     let id = ev.id;
@@ -192,7 +195,8 @@ const Google = {
       const moved = await this.api(`/calendars/${encodeURIComponent(ev.calendarId)}/events/${encodeURIComponent(id)}/move?destination=${encodeURIComponent(calId)}`, { method: 'POST' });
       id = moved.id;
     }
-    await this.api(`/calendars/${encodeURIComponent(calId)}/events/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(toGoogle(data)) });
+    const su = data.sendInvite && data.attendees.length ? 'all' : 'none';
+    await this.api(`/calendars/${encodeURIComponent(calId)}/events/${encodeURIComponent(id)}?sendUpdates=${su}`, { method: 'PATCH', body: JSON.stringify(toGoogle(data, ev)) });
   },
   async remove(ev) {
     await this.api(`/calendars/${encodeURIComponent(ev.calendarId)}/events/${encodeURIComponent(ev.id)}`, { method: 'DELETE' });
@@ -208,12 +212,25 @@ function fromGoogle(e, calId) {
     location: e.location || '', description: e.description || '',
     recurring: !!e.recurringEventId, readOnly: e.locked || false,
     tipo: e.extendedProperties?.private?.agendaTipo || null,
+    travel: e.extendedProperties?.private?.agendaViaggio || 'auto',
+    attendeesRaw: e.attendees || [],
+    attendees: (e.attendees || []).filter(a => !a.self && !a.resource).map(a => a.email),
+    reminders: e.reminders && e.reminders.useDefault === false ? (e.reminders.overrides || []).map(o => o.minutes) : 'default',
+    htmlLink: e.htmlLink || '',
   };
 }
-function toGoogle(d) {
+function toGoogle(d, orig) {
   const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const base = { summary: d.title, location: d.location || '', description: d.description || '',
-    extendedProperties: { private: { agendaTipo: d.tipo || '' } } };
+    extendedProperties: { private: { agendaTipo: d.tipo || '', agendaViaggio: d.travel || 'auto' } },
+    reminders: d.reminders === 'default' ? { useDefault: true } : { useDefault: false, overrides: d.reminders.map(m => ({ method: 'popup', minutes: m })) } };
+  // partecipanti: tengo le voci originali (risposte, organizzatore) e aggiungo le nuove
+  const raw = (orig && orig.attendeesRaw) || [];
+  if (d.attendees.length || raw.length) {
+    const keep = raw.filter(a => a.self || a.resource || d.attendees.includes(a.email));
+    const extra = d.attendees.filter(m => !keep.some(a => a.email === m)).map(email => ({ email }));
+    base.attendees = [...keep, ...extra];
+  }
   if (d.allDay) return { ...base, start: { date: ymd(d.start) }, end: { date: ymd(d.end) } };
   return { ...base, start: { dateTime: d.start.toISOString(), timeZone: tz }, end: { dateTime: d.end.toISOString(), timeZone: tz } };
 }
@@ -268,6 +285,7 @@ const Rules = {
       'dentista', 'ospedale', 'visita', 'occhiali', 'palestra', 'ferie', 'anniversario', 'compleanno', 'tecnomat', 'pellets',
       'reservation', 'vacanza', 'weekend'],
     orario: { on: true, da: '07:30', a: '19:00' },
+    viaggio: { on: true, min: 20 },
   }),
   load() {
     const d = this.defaults();
@@ -422,9 +440,8 @@ async function loadSideEvents(force) {
   } catch { /* */ }
 }
 async function refreshSide(force) {
-  if (!$('#side') || getComputedStyle($('#side')).display === 'none') return;
   await Promise.all([loadWeather(), loadSideEvents(force)]);
-  renderSide(); render();
+  renderSide(); render(); maybeMorning();
 }
 
 function renderSide() {
@@ -542,7 +559,7 @@ function renderList() {
     evs.forEach(ev => {
       const tp = typeOf(ev);
       const el = document.createElement('button'); el.className = 'lev ' + tp;
-      el.innerHTML = `<span class="lbar"></span><span class="ltx"><span class="lt">${esc(ev.title)}</span><span class="lh">${ev.allDay ? 'Tutto il giorno' : hm(ev.start) + ' – ' + hm(ev.end)}${ev.location ? ' · ' + esc(ev.location.split('\n')[0]) : ''}</span></span><span class="ltag">${isWork(tp) ? ICONS.work : ICONS.home}${TIPI[tp]}</span>`;
+      el.innerHTML = `<span class="lbar"></span><span class="ltx"><span class="lt">${esc(ev.title)}</span><span class="lh">${ev.allDay ? 'Tutto il giorno' : hm(ev.start) + ' – ' + hm(ev.end)}${travelMin(ev) ? ' · parti alle ' + hm(new Date(+ev.start - travelMin(ev) * 60000)) : ''}${ev.location ? ' · ' + esc(ev.location.split('\n')[0]) : ''}</span></span><span class="ltag">${isWork(tp) ? ICONS.work : ICONS.home}${TIPI[tp]}</span>`;
       el.onclick = () => openEvent(ev);
       list.append(el);
     });
@@ -620,6 +637,16 @@ function renderTime(days) {
       openEvent(null, s);
     };
     const timed = eventsOn(d).filter(e => !e.allDay && (e.end - e.start) < 864e5);
+    timed.forEach(ev => {
+      const tm = travelMin(ev); if (!tm) return;
+      const ts = Math.max(+ev.start - tm * 60000, +d + START_H * 36e5), te = Math.min(+ev.start, +d + END_H * 36e5);
+      if (te <= ts) return;
+      const tb = document.createElement('div'); tb.className = 'travel';
+      tb.style.top = ((ts - d) / 36e5 - START_H) * H + 'px'; tb.style.height = Math.max((te - ts) / 36e5 * H - 1, 8) + 'px';
+      tb.innerHTML = (te - ts) / 36e5 * H > 16 ? `<span>${ICONS.car} ${tm} min</span>` : '';
+      tb.title = 'Tempo di viaggio: parti alle ' + hm(new Date(+ev.start - tm * 60000));
+      col.append(tb);
+    });
     layoutColumns(timed, d).forEach(({ ev, top, height, left, width }) => {
       const tp = typeOf(ev);
       const el = document.createElement('div'); el.className = 'ev ' + tp + (height * H >= 60 ? ' long' : '');
@@ -712,6 +739,9 @@ function openEvent(ev, startAt) {
     s = ev.start; e = ev.end; allDay = ev.allDay;
     f.title.value = ev.title; f.location.value = ev.location || ''; f.description.value = ev.description || '';
     sel.value = ev.calendarId;
+    f.attendees.value = (ev.attendees || []).join(', ');
+    f.reminder.value = reminderKey(ev.reminders);
+    f.travel.value = ev.travel && [...f.travel.options].some(o => o.value === String(ev.travel)) ? String(ev.travel) : 'auto';
   } else {
     s = startAt || roundUp(new Date());
     if (!startAt && !sameDay(state.date, new Date())) { s = new Date(state.date); s.setHours(9, 0, 0, 0); }
@@ -736,8 +766,94 @@ function openEvent(ev, startAt) {
   syncAllDay();
   if (ev && ev.tipo) { setTipo(ev.tipo); $('#tipoHint').textContent = 'Tipo scelto a mano.'; } else refreshAuto();
   if (ev && ev.recurring) showFormError('Evento ricorrente: le modifiche valgono solo per questa occorrenza.', true);
+  renderTemplates(!ev);
+  syncExtras();
   $('#eventDlg').showModal();
   if (!ev) setTimeout(() => f.title.focus(), 50);
+}
+const reminderKey = r => {
+  if (!r || r === 'default') return 'default';
+  if (!r.length) return 'none';
+  const k = [...r].sort((a, b) => b - a).join(',');
+  return [...$('#eventForm').reminder.options].some(o => o.value === k) ? k : 'default';
+};
+const parseEmails = t => t.split(/[,;\s]+/).map(x => x.trim()).filter(x => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+const VIRTUAL = /meet\.google|google meet|teams|zoom|webex|telefon|call|online|https?:\/\//i;
+function travelMin(ev) {
+  if (ev.allDay || !ev.location || VIRTUAL.test(ev.location)) return 0;
+  if (ev.travel && ev.travel !== 'auto') return Number(ev.travel) || 0;
+  const v = (Rules.data || {}).viaggio || { on: true, min: 20 };
+  return v.on ? Number(v.min) || 0 : 0;
+}
+// pulsanti Portami lì / invito, aggiornati mentre scrivi
+function syncExtras() {
+  const f = $('#eventForm');
+  const loc = f.location.value.trim();
+  const m = $('#mapsBtn');
+  m.hidden = !loc || VIRTUAL.test(loc);
+  m.href = 'https://maps.apple.com/?daddr=' + encodeURIComponent(loc);
+  $('#inviteRow').hidden = !parseEmails(f.attendees.value).length;
+}
+// testo da condividere (WhatsApp / email) con link "aggiungi al tuo calendario"
+function shareText() {
+  const { data } = readForm();
+  const fmtG = d => d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, '');
+  const dates = data.allDay ? ymd(data.start).replace(/-/g, '') + '/' + ymd(data.end).replace(/-/g, '') : fmtG(data.start) + '/' + fmtG(data.end);
+  const link = 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(data.title) +
+    '&dates=' + dates + (data.location ? '&location=' + encodeURIComponent(data.location) : '');
+  const quando = fmt(data.start, { weekday: 'long', day: 'numeric', month: 'long' }) + (data.allDay ? '' : ' alle ' + hm(data.start));
+  return { subject: data.title, text: `${data.title}\n${quando}${data.location ? '\n' + data.location : ''}\n\nAggiungilo al tuo calendario: ${link}` };
+}
+
+/* ---- Modelli rapidi ---- */
+const DEFAULT_TPL = [
+  { nome: 'Cliente', durata: 60, tipo: 'clienti', promemoria: '30', luogo: '' },
+  { nome: 'Call', durata: 30, tipo: 'lavoro', promemoria: '10', luogo: 'Telefono' },
+  { nome: 'Partita Samp', durata: 120, tipo: 'personale', promemoria: '60', luogo: 'Stadio Luigi Ferraris, Genova' },
+  { nome: 'Camper', allDay: true, tipo: 'viaggi', promemoria: '1440', luogo: '' },
+];
+const templates = () => (Rules.data && Rules.data.modelli) || DEFAULT_TPL;
+function renderTemplates(show) {
+  const row = $('#tplRow'); row.innerHTML = ''; row.hidden = !show;
+  if (!show) return;
+  templates().forEach(t => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'tpl ' + (isWork(t.tipo) ? 'w' : 'p');
+    b.innerHTML = (isWork(t.tipo) ? ICONS.work : ICONS.home) + esc(t.nome);
+    b.onclick = () => applyTemplate(t);
+    row.append(b);
+  });
+}
+function applyTemplate(t) {
+  const f = $('#eventForm');
+  if (!f.title.value.trim() || templates().some(x => x.nome === f.title.value.trim())) f.title.value = t.nome;
+  f.allDay.checked = !!t.allDay; syncAllDay();
+  if (!t.allDay && t.durata) {
+    const s = at(f.startDate.value, f.startTime.value), e = new Date(+s + t.durata * 60000);
+    f.endDate.value = ymd(e); f.endTime.value = hm(e);
+  }
+  if (t.luogo != null) f.location.value = t.luogo;
+  if (t.promemoria) f.reminder.value = t.promemoria;
+  if (t.tipo) { f.querySelector(`input[name=tipo][value="${t.tipo}"]`).checked = true; tipoTouched = true; $('#tipoHint').textContent = 'Tipo dal modello.'; }
+  syncExtras(); f.title.focus(); f.title.select();
+}
+async function saveTemplate() {
+  let parsed; try { parsed = readForm(); } catch (err) { return showFormError(err.message); }
+  const d = parsed.data, f = $('#eventForm');
+  const t = { nome: d.title || 'Modello', durata: d.allDay ? 0 : Math.round((d.end - d.start) / 60000), allDay: d.allDay,
+    tipo: (f.querySelector('input[name=tipo]:checked') || {}).value || 'personale', promemoria: f.reminder.value, luogo: d.location };
+  const list = templates().filter(x => x.nome !== t.nome).concat(t);
+  await Rules.save({ ...Rules.data, modelli: list });
+  renderTemplates(!editing); toast('Modello "' + t.nome + '" salvato');
+}
+function renderTplList() {
+  const box = $('#tplList'); box.innerHTML = '';
+  templates().forEach(t => {
+    const r = document.createElement('div'); r.className = 'tpl-item';
+    r.innerHTML = `<span>${isWork(t.tipo) ? ICONS.work : ICONS.home} <b>${esc(t.nome)}</b> <small>${t.allDay ? 'tutto il giorno' : t.durata + ' min'}${t.luogo ? ' · ' + esc(t.luogo) : ''}</small></span>`;
+    const x = document.createElement('button'); x.type = 'button'; x.className = 'btn ghost small'; x.textContent = 'Togli';
+    x.onclick = async () => { await Rules.save({ ...Rules.data, modelli: templates().filter(y => y !== t) }); renderTplList(); };
+    r.append(x); box.append(r);
+  });
 }
 const roundUp = d => { const x = new Date(d); x.setMinutes(Math.ceil(x.getMinutes() / 30) * 30, 0, 0); return x; };
 function syncAllDay() { $('.grid2').classList.toggle('allday', $('#eventForm').allDay.checked); }
@@ -756,7 +872,10 @@ function readForm() {
   if (end <= start) throw new Error('La fine deve essere dopo l\'inizio.');
   let tipo = (f.querySelector('input[name=tipo]:checked') || {}).value || 'personale';
   if (!tipoTouched) tipo = editing ? editing.tipo || null : null; // nessuna scelta manuale: resta automatico
-  return { calId: f.calendarId.value, data: { title: f.title.value.trim(), allDay, tipo, start, end, location: f.location.value.trim(), description: f.description.value.trim() } };
+  const rv = f.reminder.value;
+  const reminders = rv === 'default' ? 'default' : rv === 'none' ? [] : rv.split(',').map(Number);
+  return { calId: f.calendarId.value, data: { title: f.title.value.trim(), allDay, tipo, start, end, location: f.location.value.trim(), description: f.description.value.trim(),
+    attendees: parseEmails(f.attendees.value), sendInvite: f.sendInvite.checked, reminders, travel: f.travel.value } };
 }
 
 let tipoTouched = false, autoRefresh = () => {};
@@ -771,7 +890,7 @@ async function save(e) {
     if (editing) await state.backend.update(editing, parsed.calId, parsed.data);
     else await state.backend.create(parsed.calId, parsed.data);
     $('#eventDlg').close();
-    toast(editing ? 'Impegno aggiornato' : 'Impegno creato');
+    toast((editing ? 'Impegno aggiornato' : 'Impegno creato') + (parsed.data.sendInvite && parsed.data.attendees.length && state.backend === Google ? ' · inviti inviati' : ''));
     state.date = startOfDay(parsed.data.start);
     await load(); refreshSide(true);
   } catch (err) { showFormError(err.message); }
@@ -799,6 +918,9 @@ function openSettings() {
   $('#demoBtn').textContent = 'Ripristina dati demo';
   renderCalList();
   renderThemes();
+  renderIconPick();
+  $('#travelOn').checked = Rules.data.viaggio.on; $('#travelMin').value = String(Rules.data.viaggio.min);
+  renderTplList();
   fillRules();
   $('#settingsDlg').showModal();
 }
@@ -835,6 +957,7 @@ async function saveRules() {
   const d = {
     clienti: textToList($('#rClienti').value), privato: textToList($('#rPrivato').value), lavoro: textToList($('#rLavoro').value),
     orario: { on: $('#rOrarioOn').checked, da: $('#rDa').value || '07:30', a: $('#rA').value || '19:00' },
+    viaggio: Rules.data.viaggio, modelli: Rules.data.modelli,
   };
   const b = $('#saveRulesBtn'); b.disabled = true;
   try { await Rules.save(d); toast(state.backend === Google ? 'Regole salvate (valgono su tutti i dispositivi)' : 'Regole salvate'); render(); }
@@ -857,6 +980,24 @@ function applyTheme(t) {
     if (m) m.content = getComputedStyle(document.body).getPropertyValue('--navy').trim();
   });
 }
+const APP_ICONS = [['classica', 'Calendario', 'icons/icon-192.png'], ['monogramma', 'Monogramma', 'icons/monogramma-192.png'], ['ancora', 'Ancora', 'icons/ancora-192.png']];
+function renderIconPick() {
+  const cur = localStorage.getItem('agenda.icon') || 'classica';
+  $('#iconPick').innerHTML = '';
+  APP_ICONS.forEach(([k, n, src]) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = k === cur ? 'on' : '';
+    b.innerHTML = `<img src="${src}" alt="" width="56" height="56">${n}`;
+    b.onclick = () => {
+      localStorage.setItem('agenda.icon', k);
+      $('#appleIcon').href = k === 'classica' ? 'icons/apple-touch-icon.png' : `icons/${k}-apple.png`;
+      $('#favIcon').href = src;
+      $('#manifestLink').href = k === 'classica' ? 'manifest.webmanifest' : `manifest-${k}.webmanifest`;
+      document.querySelector('.brand img').src = src;
+      renderIconPick(); toast('Icona cambiata: aggiungi di nuovo l\'app alla Home per vederla');
+    };
+    $('#iconPick').append(b);
+  });
+}
 function renderThemes() {
   const cur = localStorage.getItem('agenda.theme') || 'navy';
   $('#themes').innerHTML = '';
@@ -866,6 +1007,28 @@ function renderThemes() {
     b.onclick = () => { applyTheme(k); renderThemes(); };
     $('#themes').append(b);
   });
+}
+
+/* ---------------- Riepilogo del mattino ---------------- */
+function maybeMorning() {
+  const k = ymd(new Date());
+  if (localStorage.getItem('agenda.morning') === k || new Date().getHours() >= 12 || !SIDE.at) return;
+  if (document.querySelector('dialog[open]')) return;
+  showMorning();
+}
+function showMorning() {
+  const now = new Date(), w = wxFor(now);
+  const evs = SIDE.events.filter(e => e.start < addDays(startOfDay(now), 1) && e.end > startOfDay(now));
+  const work = evs.filter(e => isWork(typeOf(e))).length;
+  $('#mornHead').innerHTML = `<span class="lbl">Buongiorno</span><h2>${fmt(now, { weekday: 'long', day: 'numeric', month: 'long' })}</h2>
+    ${w ? `<div class="morn-wx">${wxSvg(w.k, 34)}<div><b>${w.max}° / ${w.min}°</b><span>${WX_NAMES[w.k]} a Genova${w.rain != null ? ' · pioggia ' + w.rain + '%' : ''}</span></div></div>` : ''}
+    <p class="muted">${evs.length ? `${evs.length} impegni oggi, ${work} di lavoro.` : 'Nessun impegno oggi: giornata libera.'}</p>`;
+  $('#mornBody').innerHTML = evs.map(ev => {
+    const tp = typeOf(ev), tm = travelMin(ev);
+    return `<div class="morn-ev ${tp}"><span class="mk"></span><span class="mt">${ev.allDay ? 'giorno' : hm(ev.start)}</span><span class="mx"><b>${esc(ev.title)}</b>${tm ? `<small>${ICONS.car} parti alle ${hm(new Date(+ev.start - tm * 60000))}</small>` : ''}${ev.location ? `<small>${ICONS.pin} ${esc(ev.location.split('\n')[0])}</small>` : ''}</span></div>`;
+  }).join('');
+  localStorage.setItem('agenda.morning', ymd(now));
+  $('#morningDlg').showModal();
 }
 
 /* ---------------- Varie ---------------- */
@@ -895,6 +1058,15 @@ function bind() {
   ['title', 'location', 'startDate', 'startTime', 'endDate', 'endTime'].forEach(n => $('#eventForm')[n].addEventListener('input', () => autoRefresh()));
   $('#eventForm').calendarId.addEventListener('change', () => autoRefresh());
   $('#saveRulesBtn').onclick = saveRules;
+  $('#morningBtn').onclick = () => refreshSide().then(showMorning);
+  $('#mornClose').onclick = () => $('#morningDlg').close();
+  ['location', 'attendees'].forEach(n => $('#eventForm')[n].addEventListener('input', syncExtras));
+  $('#waBtn').onclick = () => { try { const t = shareText(); window.open('https://wa.me/?text=' + encodeURIComponent(t.text), '_blank'); } catch (err) { showFormError(err.message); } };
+  $('#mailBtn').onclick = () => { try { const t = shareText(); const to = parseEmails($('#eventForm').attendees.value).join(',');
+    location.href = 'mailto:' + to + '?subject=' + encodeURIComponent(t.subject) + '&body=' + encodeURIComponent(t.text); } catch (err) { showFormError(err.message); } };
+  $('#tplSaveBtn').onclick = saveTemplate;
+  const saveTravel = () => Rules.save({ ...Rules.data, viaggio: { on: $('#travelOn').checked, min: Number($('#travelMin').value) } }).then(render);
+  $('#travelOn').onchange = saveTravel; $('#travelMin').onchange = saveTravel;
   $('#resetRulesBtn').onclick = () => { const c = Rules.data.clienti; Rules.data = { ...Rules.defaults(), clienti: c }; const R = Rules.data;
     $('#rPrivato').value = listToText(R.privato); $('#rLavoro').value = listToText(R.lavoro); toast('Parole ripristinate: premi Salva per confermare'); };
   $('#eventForm').startDate.onchange = e => { const f = $('#eventForm'); if (f.endDate.value < e.target.value) f.endDate.value = e.target.value; };
@@ -935,6 +1107,7 @@ function bind() {
 
 function init() {
   applyTheme(localStorage.getItem('agenda.theme') || 'navy');
+  const ic = localStorage.getItem('agenda.icon'); if (ic && ic !== 'classica') document.querySelector('.brand img').src = `icons/${ic}-192.png`;
   Rules.load();
   bind();
   const r = Google.handleRedirect();
