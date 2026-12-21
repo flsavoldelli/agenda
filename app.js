@@ -118,6 +118,8 @@ const Google = {
       scope: SCOPES, include_granted_scopes: 'true', state: st,
     });
     if (silent) p.set('prompt', 'none');
+    const hint = localStorage.getItem('agenda.loginHint');
+    if (hint) p.set('login_hint', hint);
     location.assign('https://accounts.google.com/o/oauth2/v2/auth?' + p);
     return new Promise(() => {}); // la pagina sta per essere lasciata
   },
@@ -129,8 +131,15 @@ const Google = {
     history.replaceState(null, '', location.pathname + location.search);
     const expected = sessionStorage.getItem('agenda.oauthState');
     if (expected && h.get('state') !== expected) return { error: 'Risposta di Google non valida, riprova.' };
-    if (h.get('error')) { sessionStorage.setItem('agenda.authFailed', '1'); return { error: h.get('error') === 'access_denied' ? 'Accesso negato.' : 'Accesso non riuscito (' + h.get('error') + ').' }; }
-    sessionStorage.removeItem('agenda.authFailed');
+    const err = h.get('error');
+    // Rinnovo silenzioso fallito (tipico su iPhone, dove l'app installata perde la sessione Google):
+    // invece di scollegare, riprova una volta con l'accesso normale, che di solito è un tocco solo.
+    if (err && err !== 'access_denied' && !sessionStorage.getItem('agenda.retried')) {
+      sessionStorage.setItem('agenda.retried', '1');
+      return { retry: true };
+    }
+    if (err) { sessionStorage.setItem('agenda.authFailed', '1'); return { error: h.get('error') === 'access_denied' ? 'Accesso negato.' : 'Accesso non riuscito (' + h.get('error') + ').' }; }
+    sessionStorage.removeItem('agenda.authFailed'); sessionStorage.removeItem('agenda.retried');
     const tok = { value: h.get('access_token'), exp: Date.now() + (Number(h.get('expires_in')) - 120) * 1000 };
     localStorage.setItem(LS.token, JSON.stringify(tok));
     localStorage.setItem(LS.mode, 'google');
@@ -166,6 +175,7 @@ const Google = {
   async listCalendars() {
     const r = await this.api('/users/me/calendarList?minAccessRole=reader&maxResults=250');
     return r.items
+      .filter(c => { if (c.primary && c.id.includes('@')) localStorage.setItem('agenda.loginHint', c.id); return true; })
       .sort((a, b) => (b.primary ? 1 : 0) - (a.primary ? 1 : 0))
       .map(c => ({ id: c.id, summary: c.summaryOverride || c.summary, primary: !!c.primary, writable: ['owner', 'writer'].includes(c.accessRole) }));
   },
@@ -1111,6 +1121,7 @@ function init() {
   Rules.load();
   bind();
   const r = Google.handleRedirect();
+  if (r && r.retry) { try { Google.signIn(false); return; } catch { /* manca ID client */ } }
   if (r && r.error) toast(r.error);
   const resume = JSON.parse(localStorage.getItem(LS.resume) || 'null');
   if (r && resume) { state.view = resume.view; state.date = parseYmd(resume.date); }
