@@ -110,6 +110,25 @@
         <label>Fine <input type="date" name="endDate" required></label>
         <label class="time">Ora <input type="time" name="endTime" step="300"></label>
       </div>
+      <div id="repBox" class="rep">
+        <label>Ripetizione <select name="rep"></select></label>
+        <div id="repMore" class="rep-more" hidden>
+          <label id="repEveryRow" class="rep-every">Ogni <input type="number" name="repEvery" min="1" max="99" value="1" inputmode="numeric"> <span id="repUnit"></span></label>
+          <div id="repDays" class="rep-days" role="group" aria-label="Giorni della settimana"></div>
+          <div class="grid2 g2b">
+            <label>Termina
+              <select name="repEnd">
+                <option value="never">Mai</option>
+                <option value="until">In una data</option>
+                <option value="count">Dopo tot volte</option>
+              </select>
+            </label>
+            <label id="repUntilRow" hidden>Ultimo giorno <input type="date" name="repUntil"></label>
+            <label id="repCountRow" hidden>Volte <input type="number" name="repCount" min="1" max="730" value="10" inputmode="numeric"></label>
+          </div>
+        </div>
+        <p id="repHint" class="muted hint" hidden></p>
+      </div>
       <label>Luogo
         <span class="inrow"><input name="location" autocomplete="off"><a id="mapsBtn" class="btn ghost small" target="_blank" rel="noopener" hidden>Portami lì</a></span>
       </label>
@@ -154,6 +173,15 @@
         <button type="submit" id="saveBtn" class="btn primary">Salva</button>
       </div>
     </form>
+  </dialog>
+
+  <!-- Eventi ricorrenti: a cosa si applica la modifica -->
+  <dialog id="scopeDlg" aria-labelledby="scopeTitle">
+    <div class="settings">
+      <h2 id="scopeTitle"></h2>
+      <div id="scopeOpts" class="scope-opts"></div>
+      <div class="dlg-actions"><span class="spacer"></span><button type="button" id="scopeCancel" class="btn ghost">Annulla</button></div>
+    </div>
   </dialog>
 
   <!-- Impostazioni -->
@@ -252,6 +280,7 @@
   </dialog>
 
   <div id="toast" class="toast" role="status"></div>
+  <script src="recur.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

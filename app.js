@@ -14,6 +14,7 @@ const isWork = t => t === 'lavoro' || t === 'clienti';
 const ICONS = {
   car: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 10V8l1.5-3.5h8L13.5 8v2M2.5 10h11v2.5h-11zM4.5 12.5v1M11.5 12.5v1"/><circle cx="5" cy="10.5" r=".6"/><circle cx="11" cy="10.5" r=".6"/></svg>',
   pin: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 14.5s4.5-4.3 4.5-8a4.5 4.5 0 0 0-9 0c0 3.7 4.5 8 4.5 8z"/><circle cx="8" cy="6.5" r="1.6"/></svg>',
+  rep: '<svg class="ico rp" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="Si ripete"><path d="M2.5 7.5a5.5 5.5 0 0 1 9.6-3.2l1.4 1.5M13.5 2.5v3.3h-3.3M13.5 8.5a5.5 5.5 0 0 1-9.6 3.2l-1.4-1.5M2.5 13.5v-3.3h3.3"/></svg>',
   work: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="1.5" y="4.5" width="13" height="9" rx="1.5"/><path d="M5.5 4.5V3a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v1.5M1.5 8.5h13"/></svg>',
   home: '<svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 7.5 8 2.5l6 5M3.5 6.5V13.5h9V6.5"/><path d="M6.5 13.5v-4h3v4"/></svg>',
 };
@@ -54,22 +55,60 @@ const Demo = {
     const raw = localStorage.getItem(LS.demo);
     const list = raw ? JSON.parse(raw) : demoSeed();
     if (!raw) localStorage.setItem(LS.demo, JSON.stringify(list));
-    return list.map(e => ({ ...e, start: new Date(e.start), end: new Date(e.end) }));
+    return list.map(e => ({ ...e, start: new Date(e.start), end: new Date(e.end), ...(e.original ? { original: new Date(e.original) } : {}) }));
   },
   _save(list) { localStorage.setItem(LS.demo, JSON.stringify(list)); },
+  _id: () => 'd' + Date.now() + Math.random().toString(36).slice(2, 6),
+  // le singole date di una serie, tolte quelle eliminate o modificate a parte (skip)
+  _expand(m, min, max) {
+    const from = addDays(min, -Recur.daysBetween(m.start, m.end) - 1);
+    return Recur.between(Recur.parse(m.recurrence, m.start), m.start, from, max).filter(d => !(m.skip || []).includes(ymd(d))).map(d => {
+      const { recurrence, skip, ...e } = m, sp = Recur.moveSpan(d, m);
+      return { ...e, ...sp, id: m.id + '_' + ymd(d), seriesId: m.id, original: sp.start, recurring: true };
+    });
+  },
   async listEvents(min, max, calIds) {
-    return this._load().filter(e => calIds.includes(e.calendarId) && e.start < max && e.end > min);
+    return this._load().filter(e => calIds.includes(e.calendarId))
+      .flatMap(e => e.recurrence ? this._expand(e, min, max) : [e]).filter(e => e.start < max && e.end > min);
   },
   async create(calId, data) {
-    const list = this._load();
-    list.push({ ...data, id: 'd' + Date.now(), calendarId: calId });
-    this._save(list);
+    this._save([...this._load(), { ...data, id: this._id(), calendarId: calId }]);
   },
   async update(ev, calId, data) {
-    const list = this._load().map(e => e.id === ev.id ? { ...e, ...data, calendarId: calId } : e);
+    const list = this._load();
+    if (list.some(e => e.id === ev.id)) return this._save(list.map(e => e.id === ev.id ? { ...e, ...data, calendarId: calId } : e));
+    this._skip(list, ev); // una sola data della serie: diventa un'eccezione
+    list.push({ ...data, id: this._id(), calendarId: calId, seriesId: ev.seriesId, original: ev.original, recurring: true });
     this._save(list);
   },
-  async remove(ev) { this._save(this._load().filter(e => e.id !== ev.id)); },
+  async remove(ev) {
+    const list = this._load();
+    if (!list.some(e => e.id === ev.id)) this._skip(list, ev);
+    this._save(list.filter(e => e.id !== ev.id));
+  },
+  _skip(list, ev) { const m = list.find(e => e.id === ev.seriesId); m.skip = [...(m.skip || []), ymd(ev.original)]; },
+
+  async getSeries(ev) { return this._load().find(e => e.id === ev.seriesId); },
+  _merge(m, data, ch, p) {
+    const out = { ...m };
+    ['title', 'location', 'description', 'tipo', 'travel', 'attendees', 'reminders'].forEach(k => { if (ch[k]) out[k] = data[k]; });
+    if (p.span) Object.assign(out, p.span);
+    if (p.recurrence) out.recurrence = p.recurrence.length ? p.recurrence : undefined;
+    return out;
+  },
+  async saveSeries(ev, m, calId, data, ch, p) {
+    const moved = p.span || p.recurrence;
+    this._save(this._load().filter(e => !(moved && e.seriesId === m.id))
+      .map(e => e.id === m.id ? { ...this._merge(m, data, ch, p), calendarId: calId } : e.seriesId === m.id ? { ...e, calendarId: calId } : e));
+  },
+  async splitSeries(ev, m, calId, data, ch, p) {
+    await this.cutSeries(ev, m, p.old);
+    this._save([...this._load(), { ...this._merge(m, data, ch, p), id: this._id(), calendarId: calId, skip: [] }]);
+  },
+  async cutSeries(ev, m, recurrence) {
+    this._save(this._load().filter(e => !(e.seriesId === m.id && e.original >= ev.original)).map(e => e.id === m.id ? { ...e, recurrence } : e));
+  },
+  async removeSeries(ev) { this._save(this._load().filter(e => e.id !== ev.seriesId && e.seriesId !== ev.seriesId)); },
 };
 
 function demoSeed() {
@@ -84,7 +123,7 @@ function demoSeed() {
     t(0, 11, 30, 30, 'Call comitato investimenti', 'lavoro'),
     t(0, 13, 0, 90, 'Pranzo con cliente', 'lavoro', { location: 'Centro', tipo: 'clienti' }),
     t(1, 8, 30, 60, 'Questionario MiFID – rinnovo', 'lavoro'),
-    t(1, 18, 30, 60, 'Palestra', 'personale'),
+    t(1, 18, 30, 60, 'Palestra', 'personale', { recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU'] }),
     t(2, 10, 0, 120, 'Incontro nuova famiglia', 'lavoro', { tipo: 'clienti' }),
     t(2, 10, 30, 30, 'Telefonata banca depositaria', 'lavoro'),
     t(3, 15, 0, 45, 'Tagliando camper', 'viaggi', { location: 'Officina' }),
@@ -211,6 +250,50 @@ const Google = {
   async remove(ev) {
     await this.api(`/calendars/${encodeURIComponent(ev.calendarId)}/events/${encodeURIComponent(ev.id)}`, { method: 'DELETE' });
   },
+
+  /* Serie ricorrenti: Google tiene un evento "madre" con la regola, le singole date sono copie calcolate. */
+  _ev(calId, id = '') { return `/calendars/${encodeURIComponent(calId)}/events${id ? '/' + encodeURIComponent(id) : ''}`; },
+  async getSeries(ev) {
+    const raw = await this.api(this._ev(ev.calendarId, ev.seriesId));
+    const m = fromGoogle(raw, ev.calendarId);
+    return { start: m.start, end: m.end, allDay: m.allDay, recurrence: raw.recurrence || [], raw };
+  },
+  // Porta sull'evento madre solo i campi davvero cambiati: il resto della serie resta com'era.
+  _merge(raw, data, ch, p) {
+    const g = toGoogle({ ...data, ...(p.span || {}) }, { attendeesRaw: raw.attendees || [] });
+    const out = { ...raw }, priv = {};
+    if (ch.title) out.summary = g.summary;
+    if (ch.location) out.location = g.location;
+    if (ch.description) out.description = g.description;
+    if (ch.reminders) out.reminders = g.reminders;
+    if (ch.attendees) out.attendees = g.attendees || [];
+    if (ch.tipo) priv.agendaTipo = g.extendedProperties.private.agendaTipo;
+    if (ch.travel) priv.agendaViaggio = g.extendedProperties.private.agendaViaggio;
+    out.extendedProperties = { ...raw.extendedProperties, private: { ...(raw.extendedProperties || {}).private, ...priv } };
+    if (p.span) { out.start = g.start; out.end = g.end; }
+    if (p.recurrence) { if (p.recurrence.length) out.recurrence = p.recurrence; else delete out.recurrence; }
+    return out;
+  },
+  _q(data) { return `?supportsAttachments=true&conferenceDataVersion=1&sendUpdates=${data.sendInvite && data.attendees.length ? 'all' : 'none'}`; },
+  async saveSeries(ev, m, calId, data, ch, p) {
+    let raw = m.raw;
+    if (calId !== ev.calendarId) raw = await this.api(this._ev(ev.calendarId, ev.seriesId) + '/move?destination=' + encodeURIComponent(calId), { method: 'POST' });
+    await this.api(this._ev(calId, raw.id) + this._q(data), { method: 'PUT', body: JSON.stringify(this._merge(raw, data, ch, p)) });
+  },
+  // "Da qui in poi": prima nasce la nuova serie, poi si accorcia la vecchia. Se il secondo passo fallisce si torna indietro.
+  async splitSeries(ev, m, calId, data, ch, p) {
+    const full = this._merge(m.raw, data, ch, p), body = {};
+    ['summary', 'description', 'location', 'colorId', 'visibility', 'transparency', 'attendees', 'reminders', 'extendedProperties', 'conferenceData',
+      'attachments', 'source', 'guestsCanInviteOthers', 'guestsCanModify', 'guestsCanSeeOtherGuests', 'start', 'end', 'recurrence']
+      .forEach(k => { if (full[k] !== undefined) body[k] = full[k]; });
+    const made = await this.api(this._ev(calId) + this._q(data), { method: 'POST', body: JSON.stringify(body) });
+    try { await this.cutSeries(ev, m, p.old, data); }
+    catch (err) { await this.api(this._ev(calId, made.id), { method: 'DELETE' }).catch(() => {}); throw err; }
+  },
+  async cutSeries(ev, m, recurrence, data) {
+    await this.api(this._ev(ev.calendarId, ev.seriesId) + (data ? this._q(data) : ''), { method: 'PATCH', body: JSON.stringify({ recurrence }) });
+  },
+  async removeSeries(ev) { await this.api(this._ev(ev.calendarId, ev.seriesId), { method: 'DELETE' }); },
 };
 
 function fromGoogle(e, calId) {
@@ -220,7 +303,9 @@ function fromGoogle(e, calId) {
     start: allDay ? parseYmd(e.start.date) : new Date(e.start.dateTime),
     end: allDay ? parseYmd(e.end.date) : new Date(e.end.dateTime),
     location: e.location || '', description: e.description || '',
-    recurring: !!e.recurringEventId, readOnly: e.locked || false,
+    recurring: !!e.recurringEventId, seriesId: e.recurringEventId || null,
+    original: e.originalStartTime ? (e.originalStartTime.date ? parseYmd(e.originalStartTime.date) : new Date(e.originalStartTime.dateTime)) : null,
+    readOnly: e.locked || false,
     tipo: e.extendedProperties?.private?.agendaTipo || null,
     travel: e.extendedProperties?.private?.agendaViaggio || 'auto',
     attendeesRaw: e.attendees || [],
@@ -241,6 +326,7 @@ function toGoogle(d, orig) {
     const extra = d.attendees.filter(m => !keep.some(a => a.email === m)).map(email => ({ email }));
     base.attendees = [...keep, ...extra];
   }
+  if (d.recurrence) base.recurrence = d.recurrence;
   if (d.allDay) return { ...base, start: { date: ymd(d.start) }, end: { date: ymd(d.end) } };
   return { ...base, start: { dateTime: d.start.toISOString(), timeZone: tz }, end: { dateTime: d.end.toISOString(), timeZone: tz } };
 }
@@ -569,7 +655,7 @@ function renderList() {
     evs.forEach(ev => {
       const tp = typeOf(ev);
       const el = document.createElement('button'); el.className = 'lev ' + tp;
-      el.innerHTML = `<span class="lbar"></span><span class="ltx"><span class="lt">${esc(ev.title)}</span><span class="lh">${ev.allDay ? 'Tutto il giorno' : hm(ev.start) + ' – ' + hm(ev.end)}${travelMin(ev) ? ' · parti alle ' + hm(new Date(+ev.start - travelMin(ev) * 60000)) : ''}${ev.location ? ' · ' + esc(ev.location.split('\n')[0]) : ''}</span></span><span class="ltag">${isWork(tp) ? ICONS.work : ICONS.home}${TIPI[tp]}</span>`;
+      el.innerHTML = `<span class="lbar"></span><span class="ltx"><span class="lt">${ev.recurring ? ICONS.rep : ''}${esc(ev.title)}</span><span class="lh">${ev.allDay ? 'Tutto il giorno' : hm(ev.start) + ' – ' + hm(ev.end)}${travelMin(ev) ? ' · parti alle ' + hm(new Date(+ev.start - travelMin(ev) * 60000)) : ''}${ev.location ? ' · ' + esc(ev.location.split('\n')[0]) : ''}</span></span><span class="ltag">${isWork(tp) ? ICONS.work : ICONS.home}${TIPI[tp]}</span>`;
       el.onclick = () => openEvent(ev);
       list.append(el);
     });
@@ -662,7 +748,7 @@ function renderTime(days) {
       const el = document.createElement('div'); el.className = 'ev ' + tp + (height * H >= 60 ? ' long' : '');
       el.style.cssText = `top:${top * H}px;height:${Math.max(height * H - 2, 18)}px;left:calc(${left * 100}% + 2px);width:calc(${width * 100}% - 4px)`;
       el.style.setProperty('--c', calColor(ev.calendarId));
-      el.innerHTML = `${height * H > 50 ? `<span class="tag">${isWork(tp) ? ICONS.work : ICONS.home}${TIPI[tp]}</span>` : ''}<b>${esc(ev.title)}</b><span class="t">${hm(ev.start)}–${hm(ev.end)}${ev.location ? ' · ' + esc(ev.location) : ''}</span>`;
+      el.innerHTML = `${height * H > 50 ? `<span class="tag">${isWork(tp) ? ICONS.work : ICONS.home}${TIPI[tp]}</span>` : ''}<b>${ev.recurring ? ICONS.rep : ''}${esc(ev.title)}</b><span class="t">${hm(ev.start)}–${hm(ev.end)}${ev.location ? ' · ' + esc(ev.location) : ''}</span>`;
       el.onclick = () => openEvent(ev);
       col.append(el);
     });
@@ -732,7 +818,7 @@ function renderBanner() {
 }
 
 /* ---------------- Modulo evento ---------------- */
-let editing = null;
+let editing = null, initial = null;
 
 function openEvent(ev, startAt) {
   editing = ev;
@@ -769,15 +855,16 @@ function openEvent(ev, startAt) {
   };
   autoRefresh = refreshAuto;
   f.allDay.checked = allDay;
-  f.startDate.value = ymd(s);
+  f.startDate.value = f.startDate.dataset.prev = ymd(s);
   f.endDate.value = ymd(allDay ? addDays(e, -1) : e); // per Google la fine "tutto il giorno" è esclusiva
   f.startTime.value = allDay ? '09:00' : hm(s);
   f.endTime.value = allDay ? '10:00' : hm(e);
   syncAllDay();
   if (ev && ev.tipo) { setTipo(ev.tipo); $('#tipoHint').textContent = 'Tipo scelto a mano.'; } else refreshAuto();
-  if (ev && ev.recurring) showFormError('Evento ricorrente: le modifiche valgono solo per questa occorrenza.', true);
+  initRep(ev, s);
   renderTemplates(!ev);
   syncExtras();
+  initial = readForm().data;
   $('#eventDlg').showModal();
   if (!ev) setTimeout(() => f.title.focus(), 50);
 }
@@ -888,32 +975,224 @@ function readForm() {
     attendees: parseEmails(f.attendees.value), sendInvite: f.sendInvite.checked, reminders, travel: f.travel.value } };
 }
 
+/* ---- Ripetizione nel modulo ---- */
+let rep = {};
+// Giorno di riferimento: quello scritto nel modulo; se non è stato toccato, la data prevista dalla serie.
+function repRef() {
+  const f = $('#eventForm');
+  if (!f.startDate.value) return rep.ref;
+  return rep.ev && f.startDate.value === ymd(rep.ev.start) ? rep.ref : parseYmd(f.startDate.value);
+}
+function initRep(ev, start) {
+  const f = $('#eventForm'), series = !!(ev && ev.seriesId);
+  const mine = rep = { ev, ref: startOfDay(series ? ev.original : start), touched: false, daysTouched: false, raw: false, series: null, ready: null };
+  rep.baseWd = rep.ref.getDay(); rep.baseDays = [rep.baseWd];
+  $('#repMore').hidden = true;
+  if (!series) { fillRep(null); return; }
+  f.rep.innerHTML = '<option>Carico la ripetizione…</option>'; f.rep.disabled = true; $('#repHint').hidden = true;
+  mine.ready = state.backend.getSeries(ev).then(m => {
+    if (rep !== mine) return; // nel frattempo è stato aperto un altro impegno
+    if (!m || !m.recurrence.length) throw new Error('serie non trovata');
+    mine.series = m;
+    const r = Recur.parse(m.recurrence, m.start);
+    mine.raw = !r;
+    if (r && r.freq === 'weekly') mine.baseDays = r.days;
+    fillRep(r);
+  }).catch(() => {
+    if (rep !== mine) return;
+    f.rep.innerHTML = '<option>Si ripete</option>';
+    $('#repHint').textContent = 'Non riesco a leggere la serie: puoi cambiare solo questa data.'; $('#repHint').hidden = false;
+  });
+}
+const FERIALI = '1,2,3,4,5';
+function fillRep(r) {
+  const f = $('#eventForm');
+  f.rep.disabled = false;
+  let v = 'none';
+  if (rep.raw) v = 'raw';
+  else if (r) v = r.freq === 'weekly' ? (r.interval === 1 && r.days.join() === FERIALI ? 'feriali' : 'weekly') : r.freq === 'monthly' ? r.by : r.freq;
+  f.repEvery.value = r ? r.interval : 1;
+  f.repEnd.value = r && r.count ? 'count' : r && r.until ? 'until' : 'never';
+  f.repCount.value = r && r.count || 10;
+  f.repUntil.value = r && r.until ? ymd(r.until) : '';
+  repOptions(v); syncRep();
+}
+// Le voci mensili dipendono dal giorno scelto ("il 24", "il quarto giovedì")
+function repOptions(v) {
+  const d = repRef(), wd = d.getDay(), n = Recur.nthOf(d), last = Recur.isLast(d);
+  const o = [['none', 'Non si ripete'], ['daily', 'Ogni giorno'], ['feriali', 'Nei giorni feriali (lun–ven)'], ['weekly', 'Ogni settimana'], ['mday', `Ogni mese, il giorno ${d.getDate()}`]];
+  if (n < 5) o.push(['nth', 'Ogni mese, ' + Recur.nthLabel({ by: 'nth', n, wd })]);
+  if (last) o.push(['last', 'Ogni mese, ' + Recur.nthLabel({ by: 'last', wd })]);
+  o.push(['yearly', `Ogni anno, il ${fmt(d, { day: 'numeric', month: 'long' })}`]);
+  if (rep.raw) o.unshift(['raw', 'Regola particolare di Google Calendar']);
+  if (!o.some(x => x[0] === v)) v = v === 'nth' ? 'last' : v === 'last' ? 'nth' : 'none';
+  $('#eventForm').rep.innerHTML = o.map(([k, l]) => `<option value="${k}">${esc(l)}</option>`).join('');
+  $('#eventForm').rep.value = v;
+}
+function repDays() {
+  if (rep.daysTouched) return rep.days;
+  const wd = repRef().getDay();
+  return rep.baseDays.includes(wd) ? rep.baseDays : rep.baseDays.map(d => d === rep.baseWd ? wd : d);
+}
+// Regola scritta nel modulo (null = non si ripete, o regola particolare lasciata com'è)
+function readRep() {
+  const f = $('#eventForm'), v = f.rep.value, d = repRef();
+  if (f.rep.disabled || v === 'none' || v === 'raw') return null;
+  const r = { freq: { daily: 'daily', feriali: 'weekly', weekly: 'weekly', yearly: 'yearly' }[v] || 'monthly', interval: v === 'feriali' ? 1 : Math.floor(Number(f.repEvery.value)), days: [], by: 'mday', until: null, count: null };
+  if (!(r.interval >= 1 && r.interval <= 99)) throw new Error('Scrivi ogni quanto si ripete, da 1 a 99.');
+  if (r.freq === 'weekly') r.days = v === 'feriali' ? [1, 2, 3, 4, 5] : [...repDays()].sort((a, b) => (a + 6) % 7 - (b + 6) % 7);
+  if (r.freq === 'weekly' && !r.days.length) throw new Error('Scegli almeno un giorno della settimana per la ripetizione.');
+  if (v === 'nth' || v === 'last') { r.by = v; r.wd = d.getDay(); r.n = v === 'last' ? -1 : Recur.nthOf(d); }
+  if (f.repEnd.value === 'count') {
+    r.count = Math.floor(Number(f.repCount.value));
+    if (!(r.count >= 1 && r.count <= 730)) throw new Error('Scrivi quante volte si ripete, da 1 a 730.');
+  }
+  if (f.repEnd.value === 'until') {
+    if (!f.repUntil.value) throw new Error('Scegli l\'ultimo giorno della ripetizione.');
+    r.until = parseYmd(f.repUntil.value);
+    if (r.until < d && (rep.touched || !rep.series)) throw new Error('L\'ultimo giorno della ripetizione viene prima dell\'impegno.');
+  }
+  return r;
+}
+function syncRep() {
+  const f = $('#eventForm'), v = f.rep.value, hint = $('#repHint');
+  if (f.rep.disabled) return;
+  const off = v === 'none' || v === 'raw';
+  f.repEvery.disabled = off || v === 'feriali'; f.repUntil.disabled = off || f.repEnd.value !== 'until'; f.repCount.disabled = off || f.repEnd.value !== 'count';
+  $('#repMore').hidden = off; hint.hidden = v === 'none';
+  if (v === 'raw') hint.textContent = 'Questa serie usa una regola che qui non si può mostrare: resta com\'è, a meno che tu non ne scelga un\'altra.';
+  if (off) return;
+  $('#repEveryRow').hidden = v === 'feriali';
+  const one = Number(f.repEvery.value) === 1;
+  $('#repUnit').textContent = { daily: one ? 'giorno' : 'giorni', weekly: one ? 'settimana' : 'settimane', yearly: one ? 'anno' : 'anni' }[v] || (one ? 'mese' : 'mesi');
+  const box = $('#repDays'); box.hidden = v !== 'weekly';
+  const days = repDays();
+  if (!box.children.length) [1, 2, 3, 4, 5, 6, 0].forEach(d => {
+    const b = document.createElement('button'); b.type = 'button'; b.dataset.d = d; b.textContent = Recur.CORTI[d]; b.setAttribute('aria-label', Recur.NOMI[d]);
+    b.onclick = () => {
+      const cur = repDays();
+      rep.days = cur.includes(d) ? cur.filter(x => x !== d) : [...cur, d];
+      rep.daysTouched = rep.touched = true; syncRep();
+    };
+    box.append(b);
+  });
+  [...box.children].forEach(b => b.setAttribute('aria-pressed', days.includes(Number(b.dataset.d))));
+  if (f.repEnd.value === 'until' && !f.repUntil.value) f.repUntil.value = ymd(addDays(repRef(), 90));
+  $('#repUntilRow').hidden = f.repEnd.value !== 'until';
+  $('#repCountRow').hidden = f.repEnd.value !== 'count';
+  try {
+    const r = readRep(), d = repRef(); let t = 'Si ripete ' + Recur.describe(r) + '.';
+    const first = Recur.align(r, d, 0, d);
+    if (+first !== +d && !(rep.series && !rep.touched)) t += ` Prima data: ${fmt(first, { weekday: 'long', day: 'numeric', month: 'long' })}.`;
+    if (v === 'mday' && d.getDate() > 28) t += ` I mesi senza il ${d.getDate()} vengono saltati.`;
+    hint.textContent = t;
+  } catch (err) { hint.textContent = err.message; }
+}
+function repDateChanged() {
+  if ($('#eventForm').rep.disabled) return;
+  repOptions($('#eventForm').rep.value); syncRep();
+}
+
+/* ---- Solo questo, da qui in poi o tutta la serie ---- */
+const isFirst = m => +startOfDay(m.start) === +startOfDay(editing.original);
+function askScope(title, opts) {
+  return new Promise(res => {
+    const dlg = $('#scopeDlg'), box = $('#scopeOpts'); let pick = null;
+    $('#scopeTitle').textContent = title; box.innerHTML = '';
+    opts.forEach(([k, l, sub]) => {
+      const b = document.createElement('button'); b.type = 'button'; b.innerHTML = `<b>${esc(l)}</b><small>${esc(sub)}</small>`;
+      b.onclick = () => { pick = k; dlg.close(); };
+      box.append(b);
+    });
+    $('#scopeCancel').onclick = () => dlg.close();
+    dlg.onclose = () => res(pick);
+    dlg.showModal();
+  });
+}
+
 let tipoTouched = false, autoRefresh = () => {};
 async function save(e) {
   e.preventDefault();
-  let parsed;
-  try { parsed = readForm(); } catch (err) { return showFormError(err.message); }
-  // se la scelta manuale coincide con quella automatica, non serve salvarla
-  if (parsed.data.tipo && autoTypeFor(parsed) === parsed.data.tipo) parsed.data.tipo = null;
-  const btn = $('#saveBtn'); btn.disabled = true;
+  const btn = $('#saveBtn'); if (btn.disabled) return;
+  btn.disabled = true;
   try {
-    if (editing) await state.backend.update(editing, parsed.calId, parsed.data);
-    else await state.backend.create(parsed.calId, parsed.data);
+    if (rep.ready) await rep.ready;
+    const parsed = readForm(), rule = readRep(), { data, calId } = parsed;
+    // se la scelta manuale coincide con quella automatica, non serve salvarla
+    if (data.tipo && autoTypeFor(parsed) === data.tipo) data.tipo = null;
+    const invited = data.sendInvite && data.attendees.length && state.backend === Google ? ' · inviti inviati' : '';
+    let msg = editing ? 'Impegno aggiornato' : 'Impegno creato';
+    if (editing && editing.seriesId) {
+      const done = await saveOccurrence(calId, data, rule);
+      if (!done) return;
+      msg = done;
+    } else {
+      if (rule) {
+        Object.assign(data, Recur.moveSpan(Recur.align(rule, data.start, 0, data.start), data));
+        if (rule.until && rule.until < startOfDay(data.start)) throw new Error('Con queste scelte la serie finisce prima di cominciare: sposta l\'ultimo giorno.');
+        data.recurrence = Recur.build(rule, data.allDay);
+        msg = editing ? 'Ora l\'impegno si ripete' : 'Impegno ricorrente creato';
+      }
+      if (editing) await state.backend.update(editing, calId, data);
+      else await state.backend.create(calId, data);
+    }
     $('#eventDlg').close();
-    toast((editing ? 'Impegno aggiornato' : 'Impegno creato') + (parsed.data.sendInvite && parsed.data.attendees.length && state.backend === Google ? ' · inviti inviati' : ''));
-    state.date = startOfDay(parsed.data.start);
+    toast(msg + invited);
+    state.date = startOfDay(data.start);
     await load(); refreshSide(true);
   } catch (err) { showFormError(err.message); }
   finally { btn.disabled = false; }
 }
+// Salva l'occorrenza di una serie. Torna il messaggio da mostrare, o null se si annulla.
+async function saveOccurrence(calId, data, rule) {
+  const ev = editing, m = rep.series, moved = calId !== ev.calendarId;
+  const touched = rep.touched && $('#eventForm').rep.value !== 'raw';
+  let scope = 'this';
+  if (!m && moved) throw new Error('Per cambiare calendario serve leggere la serie: riprova tra poco.');
+  if (m) {
+    const opts = [];
+    if (!touched && !moved) opts.push(['this', 'Solo questo', fmt(ev.start, { weekday: 'long', day: 'numeric', month: 'long' })]);
+    if (!isFirst(m)) opts.push(['following', 'Questo e i successivi', 'I precedenti restano come sono. Le modifiche già fatte a singole date successive si perdono.']);
+    opts.push(['all', 'Tutta la serie', 'Anche le date già passate']);
+    scope = await askScope('Cosa vuoi modificare?', opts);
+    if (!scope) return null;
+  }
+  if (scope === 'this') { await state.backend.update(ev, calId, data); return 'Modificato solo questo impegno'; }
+
+  const same = k => JSON.stringify(data[k]) === JSON.stringify(initial[k]);
+  const ch = { tipo: (data.tipo || null) !== (ev.tipo || null), day: ymd(data.start) !== ymd(ev.start), time: !['start', 'end', 'allDay'].every(same) };
+  ['title', 'location', 'description', 'travel', 'attendees', 'reminders'].forEach(k => { ch[k] = !same(k); });
+  const p = Recur.plan(scope, m, ev, data, { rule, touched, ref: repRef() }, ch);
+  if (rule && rule.until && p.span && rule.until < startOfDay(p.span.start)) throw new Error('Con queste scelte la serie finisce prima di cominciare: sposta l\'ultimo giorno.');
+  await state.backend[scope === 'all' ? 'saveSeries' : 'splitSeries'](ev, m, calId, data, ch, p);
+  return scope === 'all' ? 'Serie aggiornata' : 'Aggiornati questo e i successivi';
+}
 
 async function del() {
-  const b = $('#deleteBtn');
-  if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tocca di nuovo per eliminare'; return; }
+  const b = $('#deleteBtn'), ev = editing;
   try {
-    await state.backend.remove(editing);
-    $('#eventDlg').close(); toast('Impegno eliminato'); await load(); refreshSide(true);
+    if (ev.seriesId) {
+      b.disabled = true;
+      if (rep.ready) await rep.ready;
+      const m = rep.series;
+      const opts = [['this', 'Solo questo', fmt(ev.start, { weekday: 'long', day: 'numeric', month: 'long' })]];
+      if (m && !isFirst(m)) opts.push(['following', 'Questo e i successivi', 'I precedenti restano in agenda']);
+      if (m) opts.push(['all', 'Tutta la serie', 'Anche le date già passate']);
+      const scope = await askScope('Cosa vuoi eliminare?', opts);
+      if (!scope) return;
+      if (scope === 'this') await state.backend.remove(ev);
+      else if (scope === 'all') await state.backend.removeSeries(ev);
+      else await state.backend.cutSeries(ev, m, Recur.truncate(m.recurrence, ev.original, m.allDay));
+      $('#eventDlg').close();
+      toast({ this: 'Eliminato solo questo impegno', following: 'Eliminati questo e i successivi', all: 'Serie eliminata' }[scope]);
+    } else {
+      if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Tocca di nuovo per eliminare'; return; }
+      await state.backend.remove(ev);
+      $('#eventDlg').close(); toast('Impegno eliminato');
+    }
+    await load(); refreshSide(true);
   } catch (err) { showFormError(err.message); }
+  finally { b.disabled = false; }
 }
 
 /* ---------------- Impostazioni ---------------- */
@@ -1190,7 +1469,11 @@ function bind() {
   $('#travelOn').onchange = saveTravel; $('#travelMin').onchange = saveTravel;
   $('#resetRulesBtn').onclick = () => { const c = Rules.data.clienti; Rules.data = { ...Rules.defaults(), clienti: c }; const R = Rules.data;
     $('#rPrivato').value = listToText(R.privato); $('#rLavoro').value = listToText(R.lavoro); toast('Parole ripristinate: premi Salva per confermare'); };
-  $('#eventForm').startDate.onchange = e => { const f = $('#eventForm'); if (f.endDate.value < e.target.value) f.endDate.value = e.target.value; };
+  $('#eventForm').startDate.onchange = e => { const f = $('#eventForm'); const v = e.target.value; if (!v) return;
+    // la fine segue l'inizio, così spostando il giorno la durata non cambia
+    if (f.endDate.value) f.endDate.value = ymd(addDays(parseYmd(f.endDate.value), Recur.daysBetween(parseYmd(e.target.dataset.prev || v), parseYmd(v))));
+    e.target.dataset.prev = v; repDateChanged(); };
+  ['rep', 'repEvery', 'repEnd', 'repUntil', 'repCount'].forEach(n => $('#eventForm')[n].addEventListener('input', () => { rep.touched = true; syncRep(); }));
   $('#cancelBtn').onclick = () => $('#eventDlg').close();
   $('#deleteBtn').onclick = del;
   $('#fotoBtn').onclick = () => $('#fotoInput').click();

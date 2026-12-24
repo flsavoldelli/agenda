@@ -205,6 +205,21 @@ input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--denim); }
 .seg label.k-personale:has(input:checked) { background: var(--pers-bg); color: var(--navy); box-shadow: inset 0 0 0 1px var(--pers-bd); }
 .seg label.k-viaggi:has(input:checked) { background: var(--trip-bg); color: var(--trip-ink); box-shadow: inset 0 0 0 1px var(--trip-bd); }
 @media (max-width: 420px) { .seg label { padding: 9px 4px; font-size: 14px; } }
+/* Ripetizione */
+.rep { display: flex; flex-direction: column; gap: 8px; }
+.rep-more { display: flex; flex-direction: column; gap: 10px; border-left: 3px solid var(--sky); padding-left: 12px; }
+label[hidden], .rep-more[hidden], .rep-days[hidden] { display: none; }
+label.rep-every { flex-direction: row; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 15px; color: var(--ink); }
+.rep-every input { width: 72px; }
+.rep-days { display: flex; gap: 6px; }
+.rep-days button { flex: 1; min-width: 0; height: 40px; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); font-size: 14px; }
+.rep-days button[aria-pressed=true] { background: var(--navy); border-color: var(--navy); color: #fff; font-weight: 700; }
+.rep .hint { margin-top: 0; font-size: 13px; }
+.scope-opts { display: flex; flex-direction: column; gap: 8px; }
+.scope-opts button { text-align: left; border: 1px solid var(--line); border-radius: 10px; background: #fff; color: var(--ink); padding: 11px 14px; display: flex; flex-direction: column; gap: 2px; }
+.scope-opts button:hover { border-color: var(--denim); }
+.scope-opts small { color: var(--muted); font-size: 13px; }
+.ico.rp { display: inline-block; vertical-align: -1px; margin-right: 3px; }
 /* filtro vista giorno */
 .filter { display: flex; gap: 6px; padding: 8px 10px; background: var(--paper-2); border-bottom: 1px solid var(--line); flex: none; }
 .filter button { border: 1px solid var(--line); background: #fff; border-radius: 16px; padding: 4px 12px; font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
@@ -477,6 +492,9 @@ body[data-theme="vetro"] {
   background: var(--campo); border-color: var(--line);
 }
 [data-theme="vetro"] .btn { border-radius: 12px; }
+[data-theme="vetro"] .rep-days button, [data-theme="vetro"] .scope-opts button { background: var(--campo); }
+[data-theme="vetro"] .rep-days button[aria-pressed=true] { background: var(--ghiaccio); border-color: transparent; color: var(--notte); }
+[data-theme="vetro"] .scope-opts button:hover { background: rgba(255,255,255,.15); }
 [data-theme="vetro"] input:not([type=range]), [data-theme="vetro"] select, [data-theme="vetro"] textarea { background-color: var(--campo); border-color: var(--line); border-radius: 12px; }
 [data-theme="vetro"] option { background: #1B2938; color: #EEF4FA; }
 [data-theme="vetro"] ::placeholder { color: #93A3B5; }

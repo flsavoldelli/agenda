@@ -41,7 +41,7 @@ Nient'altro (niente Gmail, niente Drive). Puoi revocare l'accesso in qualsiasi m
 ## Limiti di questa prima versione
 
 - **Accesso ogni ora**: senza un server, Google dà un permesso che dura un'ora. Quando scade l'app passa un attimo dalla pagina di Google e torna indietro da sola (se sei già loggato, non chiede nulla). Per eliminarlo serve un piccolo server che tenga un permesso permanente: è il passo naturale della versione 2.
-- **Eventi ricorrenti**: si vedono tutti, ma la modifica vale solo per la singola occorrenza. Non si possono ancora creare ricorrenze.
+- **Eventi ricorrenti**: si creano dal modulo e, quando ne modifichi o elimini uno, scegli tra solo questo, questo e i successivi, o tutta la serie. Le regole più insolite create altrove si vedono e restano com'erano, ma per cambiarle va scelta una nuova ripetizione.
 - **Offline**: l'app si apre anche senza rete, ma gli impegni servono la connessione.
 - Inviti, promemoria e partecipanti non sono ancora gestiti.
 
