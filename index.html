@@ -22,6 +22,7 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div id="sfondo" class="sfondo" aria-hidden="true"></div>
   <aside id="side" class="side" aria-label="Pannello laterale">
     <div class="side-who"><strong>Agenda</strong></div>
     <div class="side-mini">
@@ -174,6 +175,16 @@
         <h3>Aspetto</h3>
         <p class="muted">Scegli la palette: cambia subito e resta salvata su questo dispositivo.</p>
         <div id="themes" class="themes"></div>
+        <div id="sfondoBox" class="sfondo-box" hidden>
+          <h3>Foto di sfondo</h3>
+          <div id="sfondi" class="sfondi"></div>
+          <div class="dlg-actions">
+            <button type="button" id="fotoBtn" class="btn">Scegli una foto</button>
+            <input type="file" id="fotoInput" accept="image/*" hidden>
+          </div>
+          <label>Scurisci la foto <input type="range" id="scuro" min="0" max="80" step="1"></label>
+          <p class="muted">Le foto restano solo su questo dispositivo e non vengono caricate da nessuna parte: scegline una su iPhone e una su Mac.</p>
+        </div>
         <h3>Icona dell'app</h3>
         <p class="muted">Su iPhone, dopo averla cambiata, togli l'app dalla Home e aggiungila di nuovo da Safari (Condividi → Aggiungi alla schermata Home).</p>
         <div id="iconPick" class="icon-pick"></div>
@@ -192,10 +203,10 @@
         <h3>Calendari</h3>
         <p class="muted">Scegli quali vedere e se di default sono di lavoro o personali. Ogni impegno può comunque essere segnato diversamente dal suo modulo.</p>
         <div class="legend">
-          <span><i style="background:#1F3A68"></i>Lavoro</span>
-          <span><i style="background:#3F679E"></i>Clienti</span>
-          <span><i style="background:#DCE6F3;border:1px solid #8FA9CF;border-radius:6px"></i>Privato</span>
-          <span><i style="background:#D4EEF0;border:1px solid #6FB3BC;border-radius:6px"></i>Viaggi</span>
+          <span><i class="lg-l"></i>Lavoro</span>
+          <span><i class="lg-c"></i>Clienti</span>
+          <span><i class="lg-p"></i>Privato</span>
+          <span><i class="lg-v"></i>Viaggi</span>
         </div>
         <div id="calList" class="cal-list"></div>
       </section>
