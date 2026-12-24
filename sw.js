@@ -1,8 +1,9 @@
 // Service worker: tiene in cache l'app così si apre anche offline.
 // I dati di Google Calendar non vengono messi in cache.
-const CACHE = 'agenda-v9';
+const CACHE = 'agenda-v10';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './manifest.webmanifest',
-  './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './fonts/carlito-400.woff2', './fonts/carlito-700.woff2'];
+  './icons/icon-192.png', './icons/icon-512.png', './icons/apple-touch-icon.png', './fonts/carlito-400.woff2', './fonts/carlito-700.woff2',
+  './sfondi/cime.webp', './sfondi/cime-mini.webp'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)).then(() => self.skipWaiting()));

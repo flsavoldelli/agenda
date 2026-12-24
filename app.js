@@ -981,14 +981,124 @@ const THEMES = [
   ['ardesia', 'Ardesia', ['#1E2A36', '#34495E', '#587491', '#E1E6EC', '#F2F1EE']],
   ['polvere', 'Polvere', ['#3B5578', '#2E4A70', '#5C7CA6', '#EAF0F7', '#F7F8FA']],
   ['samp', 'Blucerchiata', ['#13438F', '#FFFFFF', '#D2232A', '#111111', '#FFFFFF']],
+  ['vetro', 'Vetro con foto', ['#0B1420', '#24364C', '#2C68AA', '#A8DAFB', '#EEF4FA']],
 ];
 function applyTheme(t) {
   document.body.dataset.theme = t === 'navy' ? '' : t;
   localStorage.setItem('agenda.theme', t);
   requestAnimationFrame(() => {
     const m = document.querySelector('meta[name=theme-color]');
-    if (m) m.content = getComputedStyle(document.body).getPropertyValue('--navy').trim();
+    if (m) m.content = t === 'vetro' ? '#0B1420' : getComputedStyle(document.body).getPropertyValue('--navy').trim();
   });
+  if (t === 'vetro') Sfondo.show();
+}
+
+/* ---------------- Foto di sfondo (aspetto Vetro) ----------------
+ * Le foto restano solo su questo dispositivo (IndexedDB): non vengono mai caricate in rete.
+ * Ogni foto è ridotta a 2560 px e misurata: più è chiara, più parte scurita, così i testi si leggono.
+ */
+const Sfondo = {
+  MAX: 8, url: null, seq: 0,
+  base: { id: 'cime', dark: 10 },
+  db() {
+    return this._db ||= new Promise((ok, ko) => {
+      const r = indexedDB.open('agenda-sfondi', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('foto', { keyPath: 'id' });
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => { this._db = null; ko(r.error); };
+    });
+  },
+  async tx(mode, fn) {
+    const db = await this.db();
+    return new Promise((ok, ko) => {
+      const t = db.transaction('foto', mode), q = fn(t.objectStore('foto'));
+      t.oncomplete = () => ok(q.result); t.onerror = t.onabort = () => ko(t.error);
+    });
+  },
+  list() { return this.tx('readonly', s => s.getAll()).catch(() => []); },
+  current() { return localStorage.getItem('agenda.sfondo') || 'cime'; },
+  setDark(v) { document.body.style.setProperty('--scuro', v / 100); },
+
+  async show() {
+    const seq = ++this.seq, id = this.current();
+    const f = id === 'cime' ? null : await this.tx('readonly', s => s.get(id)).catch(() => null);
+    if (seq !== this.seq) return;
+    const old = this.url;
+    this.url = f ? URL.createObjectURL(new Blob([f.buf], { type: 'image/jpeg' })) : null;
+    $('#sfondo').style.backgroundImage = `url("${this.url || 'sfondi/cime.webp'}")`;
+    this.setDark(f ? f.dark : Number(localStorage.getItem('agenda.sfondoScuro') ?? this.base.dark));
+    if (old) setTimeout(() => URL.revokeObjectURL(old), 2000);
+  },
+  async add(file) {
+    const src = URL.createObjectURL(file);
+    try {
+      const img = new Image(); img.src = src;
+      await img.decode().catch(() => { throw new Error('Non riesco a leggere questa foto: prova con un JPEG o PNG.'); });
+      const draw = max => {
+        const k = Math.min(1, max / Math.max(img.naturalWidth, img.naturalHeight));
+        const c = document.createElement('canvas');
+        c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+        const x = c.getContext('2d'); x.fillStyle = '#0B1420'; x.fillRect(0, 0, c.width, c.height);
+        x.drawImage(img, 0, 0, c.width, c.height);
+        return c;
+      };
+      const blob = await new Promise(ok => draw(2560).toBlob(ok, 'image/jpeg', .85));
+      if (!blob) throw new Error('Non riesco a elaborare questa foto.');
+      const mini = draw(240);
+      const f = { id: 'f' + Date.now(), buf: await blob.arrayBuffer(), mini: mini.toDataURL('image/jpeg', .75), ...this.autoDark(mini) };
+      await this.tx('readwrite', s => s.put(f)).catch(() => { throw new Error('Spazio insufficiente per salvare la foto su questo dispositivo.'); });
+      navigator.storage?.persist?.().catch(() => {}); // chiede al browser di non cancellarla
+      localStorage.setItem('agenda.sfondo', f.id);
+    } finally { URL.revokeObjectURL(src); }
+  },
+  // dark: scurimento iniziale, porta le zone chiare a circa 120 su 255
+  // min: il minimo che il cursore concede, perché i testi restino leggibili anche su una foto molto chiara
+  autoDark(c) {
+    const px = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, l = [];
+    for (let i = 0; i < px.length; i += 16) l.push(.2126 * px[i] + .7152 * px[i + 1] + .0722 * px[i + 2]);
+    l.sort((a, b) => a - b);
+    const serve = (q, max) => Math.max(0, Math.round((1 - max / Math.max(l[Math.floor((l.length - 1) * q)], 1)) * 100));
+    const min = serve(.95, 150);
+    return { min, dark: Math.max(min, serve(.85, 120), 5) };
+  },
+  async saveDark(v) {
+    const id = this.current();
+    if (id === 'cime') { localStorage.setItem('agenda.sfondoScuro', v); return; }
+    const f = await this.tx('readonly', s => s.get(id));
+    if (f) await this.tx('readwrite', s => s.put({ ...f, dark: v }));
+  },
+  async remove(id) {
+    await this.tx('readwrite', s => s.delete(id));
+    if (this.current() === id) localStorage.setItem('agenda.sfondo', 'cime');
+  },
+};
+async function renderSfondi() {
+  const on = (localStorage.getItem('agenda.theme') || 'navy') === 'vetro';
+  $('#sfondoBox').hidden = !on;
+  if (!on) return;
+  const foto = await Sfondo.list(), cur = Sfondo.current(), box = $('#sfondi');
+  box.innerHTML = '';
+  [{ id: 'cime', mini: 'sfondi/cime-mini.webp' }, ...foto].forEach((f, i) => {
+    const w = document.createElement('div'); w.className = 'foto' + (f.id === cur ? ' on' : '');
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'foto-b';
+    b.style.backgroundImage = `url("${f.mini}")`;
+    b.setAttribute('aria-label', i ? 'Usa la tua foto ' + i : 'Usa lo sfondo Cime');
+    b.setAttribute('aria-pressed', f.id === cur);
+    b.onclick = async () => { localStorage.setItem('agenda.sfondo', f.id); await Sfondo.show(); renderSfondi(); };
+    w.append(b);
+    if (i) {
+      const x = document.createElement('button'); x.type = 'button'; x.className = 'foto-x'; x.textContent = '×';
+      x.setAttribute('aria-label', 'Togli la tua foto ' + i);
+      x.onclick = async () => { await Sfondo.remove(f.id); await Sfondo.show(); renderSfondi(); };
+      w.append(x);
+    }
+    box.append(w);
+  });
+  $('#fotoBtn').disabled = foto.length >= Sfondo.MAX;
+  $('#fotoBtn').textContent = foto.length >= Sfondo.MAX ? `Massimo ${Sfondo.MAX} foto: togline una` : 'Scegli una foto';
+  const f = foto.find(x => x.id === cur);
+  $('#scuro').min = f ? f.min : 0;
+  $('#scuro').value = f ? f.dark : localStorage.getItem('agenda.sfondoScuro') ?? Sfondo.base.dark;
 }
 const APP_ICONS = [['classica', 'Calendario', 'icons/icon-192.png'], ['monogramma', 'Monogramma', 'icons/monogramma-192.png'], ['ancora', 'Ancora', 'icons/ancora-192.png']];
 function renderIconPick() {
@@ -1017,6 +1127,7 @@ function renderThemes() {
     b.onclick = () => { applyTheme(k); renderThemes(); };
     $('#themes').append(b);
   });
+  renderSfondi();
 }
 
 /* ---------------- Riepilogo del mattino ---------------- */
@@ -1082,6 +1193,17 @@ function bind() {
   $('#eventForm').startDate.onchange = e => { const f = $('#eventForm'); if (f.endDate.value < e.target.value) f.endDate.value = e.target.value; };
   $('#cancelBtn').onclick = () => $('#eventDlg').close();
   $('#deleteBtn').onclick = del;
+  $('#fotoBtn').onclick = () => $('#fotoInput').click();
+  $('#fotoInput').onchange = async e => {
+    const file = e.target.files[0]; e.target.value = '';
+    if (!file) return;
+    $('#fotoBtn').disabled = true; $('#fotoBtn').textContent = 'Preparo la foto…';
+    let msg = 'Foto di sfondo impostata';
+    try { await Sfondo.add(file); await Sfondo.show(); } catch (err) { msg = err.message || 'Foto non salvata, riprova.'; }
+    await renderSfondi(); toast(msg);
+  };
+  $('#scuro').oninput = e => Sfondo.setDark(e.target.value);
+  $('#scuro').onchange = e => Sfondo.saveDark(Number(e.target.value)).catch(() => toast('Regolazione non salvata, riprova.'));
   $('#closeSettingsBtn').onclick = () => $('#settingsDlg').close();
   $('#connectBtn').onclick = () => {
     if ($('#connectBtn').dataset.action === 'relogin') { sessionStorage.removeItem('agenda.authFailed'); Google.signIn(false); return; }

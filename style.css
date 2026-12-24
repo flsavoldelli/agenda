@@ -400,3 +400,135 @@ body[data-theme="samp"] .topbar { box-shadow: 0 2px 0 #fff, 0 4px 0 #D2232A, 0 6
 .morn-ev .mx { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .morn-ev .mx b { color: var(--navy); }
 .morn-ev small { display: flex; align-items: center; gap: 4px; color: var(--muted); font-size: 12px; }
+.legend .lg-l { background: var(--work-bg); } .legend .lg-c { background: var(--client-bg); }
+.legend .lg-p { background: var(--pers-bg); border: 1px solid var(--pers-bd); border-radius: 6px; }
+.legend .lg-v { background: var(--trip-bg); border: 1px solid var(--trip-bd); border-radius: 6px; }
+
+/* ---------- Foto di sfondo: scelta nelle impostazioni ---------- */
+.sfondo { display: none; }
+.sfondo-box { display: flex; flex-direction: column; gap: 8px; }
+.sfondo-box[hidden] { display: none; }
+.sfondi { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.foto { position: relative; aspect-ratio: 3 / 2; }
+.foto-b { width: 100%; height: 100%; border: 1px solid var(--line); border-radius: 12px; background: center / cover; padding: 0; display: block; }
+.foto.on .foto-b { outline: 2px solid var(--accent); outline-offset: 2px; }
+.foto-x { position: absolute; top: 0; right: 0; width: 36px; height: 36px; border: 0; background: none; color: #fff; font-size: 18px; line-height: 1; display: grid; place-items: center; }
+.foto-x::before { content: ""; position: absolute; inset: 6px; border-radius: 50%; background: rgba(11,20,32,.75); z-index: -1; }
+.foto-x { z-index: 1; }
+input[type=range] { padding: 0; height: 30px; border: 0; background: none; accent-color: var(--accent); }
+
+/* ---------- Aspetto "Vetro": foto a tutto schermo, pannelli scuri traslucidi, accento ghiaccio ----------
+ * Qui --navy e --paper sono colori di testo chiari; i fondi che altrove li usano sono ridefiniti sotto. */
+body[data-theme="vetro"] {
+  color-scheme: dark;
+  --ghiaccio: #A8DAFB; --notte: #0B1A2B;
+  --navy: #EEF4FA; --paper: #EEF4FA; --paper-2: transparent; --ink: #EEF4FA; --muted: #B4C2D1;
+  --denim: var(--ghiaccio); --denim-2: var(--ghiaccio); --sky: var(--ghiaccio); --accent: var(--ghiaccio);
+  --now: var(--ghiaccio); --mist: rgba(168,218,251,.16); --line: rgba(255,255,255,.12); --side-line: rgba(255,255,255,.12); --alt: rgba(255,255,255,.055);
+  --work-bg: #2C68AA; --client-bg: #A8DAFB;
+  --pers-bg: rgba(255,255,255,.13); --pers-bd: rgba(226,238,250,.55);
+  --trip-bg: rgba(70,190,190,.24); --trip-ink: #D8F7F5; --trip-bd: #6FCFCB;
+  --vetro: rgba(20,30,43,.62); --bordo: rgba(255,255,255,.11); --campo: rgba(255,255,255,.08);
+  --gap: 14px;
+  background: var(--notte);
+  padding: calc(var(--gap) + var(--safe-top)) var(--gap) var(--gap); gap: var(--gap);
+}
+[data-theme="vetro"] .sfondo { display: block; position: fixed; inset: 0; z-index: -1; background: center / cover no-repeat; }
+[data-theme="vetro"] .sfondo::after { content: ""; position: absolute; inset: 0; background: #060D16; opacity: var(--scuro, .1); }
+
+/* pannelli */
+[data-theme="vetro"] .topbar, [data-theme="vetro"] .content > main, [data-theme="vetro"] .banner,
+[data-theme="vetro"] .side > div {
+  background: var(--vetro); border: 1px solid var(--bordo); border-radius: 22px;
+  -webkit-backdrop-filter: blur(16px) saturate(1.2); backdrop-filter: blur(16px) saturate(1.2);
+  box-shadow: 0 10px 30px rgba(3,9,17,.28);
+}
+/* il pannello grande è più trasparente degli altri: è lì che si vede la foto */
+[data-theme="vetro"] .content > main { background: rgba(20,30,43,.45); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+[data-theme="vetro"] .content { gap: var(--gap); }
+[data-theme="vetro"] .topbar { padding: 12px 16px; }
+[data-theme="vetro"] .banner { border-radius: 16px; }
+[data-theme="vetro"] .side { background: none; padding: 0; gap: var(--gap); width: 272px; scrollbar-width: none; }
+[data-theme="vetro"] .side > div { padding: 14px 16px; flex: none; }
+[data-theme="vetro"] .side-sync { border: 1px solid var(--bordo); }
+@media (max-width: 600px) {
+  body[data-theme="vetro"] { --gap: 8px; }
+  [data-theme="vetro"] .topbar { padding: 10px; }
+  [data-theme="vetro"] .nav { gap: 4px; } [data-theme="vetro"] .row2 { gap: 6px; }
+  [data-theme="vetro"] .nav .icon-btn { width: 30px; } [data-theme="vetro"] .pill { padding: 6px 10px; }
+  [data-theme="vetro"] .views { gap: 0; } [data-theme="vetro"] .views button { padding: 7px 8px; }
+  [data-theme="vetro"] .tscroll, [data-theme="vetro"] .list, [data-theme="vetro"] .mgrid { padding-bottom: 84px; }
+}
+@media (max-width: 385px) { [data-theme="vetro"] .views button { padding: 7px 5px; font-size: 12px; } }
+
+/* controlli */
+[data-theme="vetro"] .icon-btn { background: var(--campo); border-color: transparent; border-radius: 12px; }
+[data-theme="vetro"] .pill { background: var(--campo); border-color: transparent; }
+[data-theme="vetro"] .views, [data-theme="vetro"] .seg { background: rgba(5,12,20,.35); border-color: transparent; border-radius: 19px; padding: 3px; gap: 2px; }
+[data-theme="vetro"] .views button, [data-theme="vetro"] .seg label { border: 0; border-radius: 16px; }
+[data-theme="vetro"] .views button.active, [data-theme="vetro"] .filter button.on, [data-theme="vetro"] .listbar button.on,
+[data-theme="vetro"] .btn.primary, [data-theme="vetro"] .banner button, [data-theme="vetro"] .dh.today .dn,
+[data-theme="vetro"] .mcell.today .mnum, [data-theme="vetro"] .lday.today .ldate b, [data-theme="vetro"] .mini-grid button.today {
+  background: var(--ghiaccio); border-color: transparent; color: var(--notte);
+}
+[data-theme="vetro"] .mini-grid button.today.has::after { background: var(--notte); }
+[data-theme="vetro"] .filter button, [data-theme="vetro"] .listbar button, [data-theme="vetro"] .btn,
+[data-theme="vetro"] .themes button, [data-theme="vetro"] .icon-pick button, [data-theme="vetro"] .tpl-item, [data-theme="vetro"] .tpl {
+  background: var(--campo); border-color: var(--line);
+}
+[data-theme="vetro"] .btn { border-radius: 12px; }
+[data-theme="vetro"] input:not([type=range]), [data-theme="vetro"] select, [data-theme="vetro"] textarea { background-color: var(--campo); border-color: var(--line); border-radius: 12px; }
+[data-theme="vetro"] option { background: #1B2938; color: #EEF4FA; }
+[data-theme="vetro"] ::placeholder { color: #93A3B5; }
+[data-theme="vetro"] .fab { border: 0; color: var(--notte); box-shadow: 0 6px 22px rgba(3,9,17,.45); right: 26px; bottom: calc(26px + var(--safe-bottom)); }
+[data-theme="vetro"] :focus-visible { outline: 2px solid var(--ghiaccio); outline-offset: 2px; }
+
+/* finestre e avvisi: più coprenti, perché sotto scorrono altri testi */
+[data-theme="vetro"] dialog, [data-theme="vetro"] .toast {
+  background: rgba(20,30,43,.86); color: var(--ink); border: 1px solid var(--bordo);
+  -webkit-backdrop-filter: blur(24px) saturate(1.2); backdrop-filter: blur(24px) saturate(1.2);
+}
+[data-theme="vetro"] dialog { border-radius: 22px; }
+[data-theme="vetro"] dialog::backdrop { background: rgba(4,9,16,.5); }
+[data-theme="vetro"] dialog h2 { border-bottom: 1px solid var(--line); }
+
+/* griglie */
+[data-theme="vetro"] .mcell, [data-theme="vetro"] .lday { background: none; }
+[data-theme="vetro"] .mcell.weekend:not(.out), [data-theme="vetro"] .lday.alt { background: var(--alt); }
+[data-theme="vetro"] .col.weekend { background-color: var(--alt); }
+[data-theme="vetro"] .mcell.out { background: rgba(5,12,20,.22); color: #93A3B5; }
+[data-theme="vetro"] .mcell.out .mev { opacity: .7; }
+[data-theme="vetro"] .mini-grid button.out, [data-theme="vetro"] .wkn { color: #93A3B5; }
+[data-theme="vetro"] .mini-grid .dw, [data-theme="vetro"] .st .sh, [data-theme="vetro"] .wxd small, [data-theme="vetro"] .wkfoot, [data-theme="vetro"] .side-empty { color: var(--muted); }
+[data-theme="vetro"] .mini-grid button.sel:not(.today) { background: rgba(168,218,251,.2); }
+[data-theme="vetro"] .lempty { color: var(--muted); }
+
+/* impegni: lavoro e clienti pieni e squadrati, privato e viaggi in vetro con bordo e angoli tondi */
+[data-theme="vetro"] .ev { box-shadow: none; }
+[data-theme="vetro"] .ev.lavoro, [data-theme="vetro"] .adev.lavoro, [data-theme="vetro"] .mev.allday.lavoro { background: linear-gradient(160deg, #25599A, #2F70B4); color: #fff; }
+[data-theme="vetro"] .ev.clienti, [data-theme="vetro"] .adev.clienti, [data-theme="vetro"] .mev.allday.clienti { background: linear-gradient(160deg, #8CC6F0, #B5E0FC); color: var(--notte); }
+[data-theme="vetro"] .ev.long.clienti { outline-color: rgba(11,26,43,.35); }
+[data-theme="vetro"] .ev.festivita { background: none; }
+[data-theme="vetro"] .ev.personale, [data-theme="vetro"] .ev.viaggi { background-color: #33455A; }
+[data-theme="vetro"] .ev.viaggi { background-color: #1F5460; }
+[data-theme="vetro"] .mev.lavoro .mk, [data-theme="vetro"] .st.lavoro .mk, [data-theme="vetro"] .lev.lavoro .lbar,
+[data-theme="vetro"] .morn-ev.lavoro .mk, [data-theme="vetro"] .b-l { background: #5A9BE0; }
+[data-theme="vetro"] .st.clienti .mk, [data-theme="vetro"] .b-c { background: var(--ghiaccio); }
+[data-theme="vetro"] .b-p { background: #EEF4FA; }
+[data-theme="vetro"] .wkbar { background: rgba(255,255,255,.12); }
+[data-theme="vetro"] .lev, [data-theme="vetro"] .lday.alt .lev { background: rgba(255,255,255,.08); border-color: transparent; border-radius: 12px; }
+[data-theme="vetro"] .lev.lavoro, [data-theme="vetro"] .lev.clienti { border-radius: 4px; }
+[data-theme="vetro"] .lev.lavoro, [data-theme="vetro"] .lday.alt .lev.lavoro { background: rgba(44,104,170,.55); }
+[data-theme="vetro"] .lev.clienti, [data-theme="vetro"] .lday.alt .lev.clienti { background: rgba(168,218,251,.26); }
+[data-theme="vetro"] .lev:hover { background: rgba(255,255,255,.15); }
+[data-theme="vetro"] .lev.lavoro .ltag, [data-theme="vetro"] .lev.clienti .ltag { color: var(--ghiaccio); }
+[data-theme="vetro"] .tpl.w { background: var(--work-bg); color: #fff; }
+[data-theme="vetro"] .seg label:has(input:checked) { background: var(--work-bg); color: #fff; }
+[data-theme="vetro"] .seg label.k-clienti:has(input:checked) { background: var(--client-bg); color: var(--notte); }
+[data-theme="vetro"] .seg label.k-personale:has(input:checked) { background: var(--pers-bg); }
+[data-theme="vetro"] .seg label.k-viaggi:has(input:checked) { background: var(--trip-bg); color: var(--trip-ink); }
+[data-theme="vetro"] .travel { background: repeating-linear-gradient(135deg, rgba(168,218,251,.08) 0 6px, rgba(168,218,251,.17) 6px 12px); border-color: rgba(168,218,251,.4); }
+@media (prefers-reduced-transparency: reduce) {
+  body[data-theme="vetro"] { --vetro: rgba(20,30,43,.94); }
+  [data-theme="vetro"] .content > main { background: var(--vetro); }
+}
