@@ -9,12 +9,12 @@
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Agenda">
-  <link id="appleIcon" rel="apple-touch-icon" href="icons/apple-touch-icon.png">
-  <link id="favIcon" rel="icon" href="icons/icon-192.png">
+  <link id="appleIcon" rel="apple-touch-icon" href="icons/cime-apple.png">
+  <link id="favIcon" rel="icon" href="icons/cime-192.png">
   <link id="manifestLink" rel="manifest" href="manifest.webmanifest">
   <script>
     // icona scelta nelle impostazioni (letta da Safari quando aggiungi l'app alla Home)
-    (function () { var i = localStorage.getItem('agenda.icon'); if (!i || i === 'classica') return;
+    (function () { var i = localStorage.getItem('agenda.icon'); if (['vetro', 'taschino', 'sentiero', 'blucerchiata'].indexOf(i) < 0) return;
       document.getElementById('appleIcon').href = 'icons/' + i + '-apple.png';
       document.getElementById('favIcon').href = 'icons/' + i + '-192.png';
       document.getElementById('manifestLink').href = 'manifest-' + i + '.webmanifest'; })();
@@ -55,7 +55,7 @@
   <header class="topbar">
     <div class="row1">
       <div class="brand">
-        <img src="icons/icon-192.png" alt="" width="28" height="28">
+        <img src="icons/cime-192.png" alt="" width="28" height="28">
         <span>Agenda</span>
       </div>
       <h1 id="period"></h1>

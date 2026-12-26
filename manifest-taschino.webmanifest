@@ -11,17 +11,17 @@
   "theme_color": "#12233F",
   "icons": [
     {
-      "src": "icons/ancora-192.png",
+      "src": "icons/taschino-192.png",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "icons/ancora-512.png",
+      "src": "icons/taschino-512.png",
       "sizes": "512x512",
       "type": "image/png"
     },
     {
-      "src": "icons/ancora-maskable-512.png",
+      "src": "icons/taschino-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

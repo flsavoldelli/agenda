@@ -11,17 +11,17 @@
   "theme_color": "#12233F",
   "icons": [
     {
-      "src": "icons/monogramma-192.png",
+      "src": "icons/blucerchiata-192.png",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "icons/monogramma-512.png",
+      "src": "icons/blucerchiata-512.png",
       "sizes": "512x512",
       "type": "image/png"
     },
     {
-      "src": "icons/monogramma-maskable-512.png",
+      "src": "icons/blucerchiata-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
