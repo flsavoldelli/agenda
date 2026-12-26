@@ -1379,18 +1379,21 @@ async function renderSfondi() {
   $('#scuro').min = f ? f.min : 0;
   $('#scuro').value = f ? f.dark : localStorage.getItem('agenda.sfondoScuro') ?? Sfondo.base.dark;
 }
-const APP_ICONS = [['classica', 'Calendario', 'icons/icon-192.png'], ['monogramma', 'Monogramma', 'icons/monogramma-192.png'], ['ancora', 'Ancora', 'icons/ancora-192.png']];
+const APP_ICONS = [['cime', 'Cime'], ['vetro', 'Vetro'], ['taschino', 'Taschino'], ['sentiero', 'Sentiero'], ['blucerchiata', 'Blucerchiata']];
+// Chi aveva scelto una delle vecchie icone passa a Cime
+const appIcon = () => { const k = localStorage.getItem('agenda.icon'); return APP_ICONS.some(x => x[0] === k) ? k : 'cime'; };
 function renderIconPick() {
-  const cur = localStorage.getItem('agenda.icon') || 'classica';
+  const cur = appIcon();
   $('#iconPick').innerHTML = '';
-  APP_ICONS.forEach(([k, n, src]) => {
+  APP_ICONS.forEach(([k, n]) => {
+    const src = `icons/${k}-192.png`;
     const b = document.createElement('button'); b.type = 'button'; b.className = k === cur ? 'on' : '';
     b.innerHTML = `<img src="${src}" alt="" width="56" height="56">${n}`;
     b.onclick = () => {
       localStorage.setItem('agenda.icon', k);
-      $('#appleIcon').href = k === 'classica' ? 'icons/apple-touch-icon.png' : `icons/${k}-apple.png`;
+      $('#appleIcon').href = `icons/${k}-apple.png`;
       $('#favIcon').href = src;
-      $('#manifestLink').href = k === 'classica' ? 'manifest.webmanifest' : `manifest-${k}.webmanifest`;
+      $('#manifestLink').href = k === 'cime' ? 'manifest.webmanifest' : `manifest-${k}.webmanifest`;
       document.querySelector('.brand img').src = src;
       renderIconPick(); toast('Icona cambiata: aggiungi di nuovo l\'app alla Home per vederla');
     };
@@ -1522,7 +1525,7 @@ function bind() {
 
 function init() {
   applyTheme(localStorage.getItem('agenda.theme') || 'navy');
-  const ic = localStorage.getItem('agenda.icon'); if (ic && ic !== 'classica') document.querySelector('.brand img').src = `icons/${ic}-192.png`;
+  document.querySelector('.brand img').src = `icons/${appIcon()}-192.png`;
   Rules.load();
   bind();
   const r = Google.handleRedirect();
