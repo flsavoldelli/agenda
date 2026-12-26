@@ -14,7 +14,7 @@
   <link id="manifestLink" rel="manifest" href="manifest.webmanifest">
   <script>
     // icona scelta nelle impostazioni (letta da Safari quando aggiungi l'app alla Home)
-    (function () { var i = localStorage.getItem('agenda.icon'); if (['vetro', 'taschino', 'sentiero', 'blucerchiata'].indexOf(i) < 0) return;
+    (function () { var i = localStorage.getItem('agenda.icon'); if (['vetro', 'taschino', 'sentiero', 'blucerchiata', 'busta', 'francobollo', 'aerea', 'cassetta', 'chiocciola'].indexOf(i) < 0) return;
       document.getElementById('appleIcon').href = 'icons/' + i + '-apple.png';
       document.getElementById('favIcon').href = 'icons/' + i + '-192.png';
       document.getElementById('manifestLink').href = 'manifest-' + i + '.webmanifest'; })();
@@ -214,7 +214,7 @@
           <p class="muted">Le foto restano solo su questo dispositivo e non vengono caricate da nessuna parte: scegline una su iPhone e una su Mac.</p>
         </div>
         <h3>Icona dell'app</h3>
-        <p class="muted">Su iPhone, dopo averla cambiata, togli l'app dalla Home e aggiungila di nuovo da Safari (Condividi → Aggiungi alla schermata Home).</p>
+        <p class="muted">Su iPhone, dopo averla cambiata, aggiungi di nuovo l'app da Safari (Condividi → Aggiungi alla schermata Home). Togli la vecchia solo dopo aver copiato l'ID client Google nella nuova.</p>
         <div id="iconPick" class="icon-pick"></div>
       </section>
       <section>

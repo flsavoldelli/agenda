@@ -1,0 +1,30 @@
+{
+  "name": "Agenda",
+  "short_name": "Agenda",
+  "description": "Agenda personale collegata a Google Calendar",
+  "lang": "it",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#F6F3EC",
+  "theme_color": "#12233F",
+  "icons": [
+    {
+      "src": "icons/chiocciola-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/chiocciola-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "icons/chiocciola-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

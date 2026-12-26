@@ -1379,13 +1379,15 @@ async function renderSfondi() {
   $('#scuro').min = f ? f.min : 0;
   $('#scuro').value = f ? f.dark : localStorage.getItem('agenda.sfondoScuro') ?? Sfondo.base.dark;
 }
-const APP_ICONS = [['cime', 'Cime'], ['vetro', 'Vetro'], ['taschino', 'Taschino'], ['sentiero', 'Sentiero'], ['blucerchiata', 'Blucerchiata']];
+const APP_ICONS = [['cime', 'Cime', 'Agenda'], ['vetro', 'Vetro'], ['taschino', 'Taschino'], ['sentiero', 'Sentiero'], ['blucerchiata', 'Blucerchiata'],
+  ['busta', 'Busta', 'Posta'], ['francobollo', 'Francobollo'], ['aerea', 'Via aerea'], ['cassetta', 'Cassetta'], ['chiocciola', 'Chiocciola']];
 // Chi aveva scelto una delle vecchie icone passa a Cime
 const appIcon = () => { const k = localStorage.getItem('agenda.icon'); return APP_ICONS.some(x => x[0] === k) ? k : 'cime'; };
 function renderIconPick() {
   const cur = appIcon();
   $('#iconPick').innerHTML = '';
-  APP_ICONS.forEach(([k, n]) => {
+  APP_ICONS.forEach(([k, n, gruppo]) => {
+    if (gruppo) { const h = document.createElement('span'); h.className = 'icon-group'; h.textContent = gruppo; $('#iconPick').append(h); }
     const src = `icons/${k}-192.png`;
     const b = document.createElement('button'); b.type = 'button'; b.className = k === cur ? 'on' : '';
     b.innerHTML = `<img src="${src}" alt="" width="56" height="56">${n}`;

@@ -1,6 +1,6 @@
 // Service worker: tiene in cache l'app così si apre anche offline.
 // I dati di Google Calendar non vengono messi in cache.
-const CACHE = 'agenda-v12';
+const CACHE = 'agenda-v13';
 const ASSETS = ['./', './index.html', './style.css', './app.js', './recur.js', './manifest.webmanifest',
   './icons/cime-192.png', './icons/cime-512.png', './icons/cime-apple.png', './fonts/carlito-400.woff2', './fonts/carlito-700.woff2',
   './sfondi/cime.webp', './sfondi/cime-mini.webp'];
